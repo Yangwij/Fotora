@@ -320,6 +320,8 @@
     "收藏 / 取消收藏": "Favorite / Unfavorite",
     "上一张 / 下一张": "Previous / Next",
     "第一张 / 最后一张": "First / Last",
+    打开鼠标所在项目: "Open item under pointer",
+    退出照片查看: "Exit photo viewer",
     "暂停 / 继续": "Pause / Resume",
     "播放 / 暂停视频": "Play / Pause video",
     "全选 / 取消全选": "Select All / Deselect All",

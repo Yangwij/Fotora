@@ -91,6 +91,25 @@ test("切换按钮是圆形箭头，并在首尾、关闭和减少动态时正�
     styles,
     /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.photo-step-button \{[\s\S]*transition: none;/,
   );
+  const filmstripSteps = styles.slice(
+    styles.indexOf("[data-filmstrip-stage] > .filmstrip-step-button {"),
+    styles.indexOf(
+      "/* 查看器胶片栏是独立浮层",
+      styles.indexOf("[data-filmstrip-stage] > .filmstrip-step-button {"),
+    ),
+  );
+  assert.match(
+    filmstripSteps,
+    /color: var\(--accent\);[\s\S]*background: var\(--main-bg\);/,
+  );
+  assert.match(
+    filmstripSteps,
+    /:hover:not\(:disabled\)[^{]*\{[\s\S]*color-mix\(in srgb, var\(--main-bg\) 92%, var\(--accent\)\)/,
+  );
+  assert.match(
+    filmstripSteps,
+    /:disabled \{[\s\S]*color: color-mix\(in srgb, var\(--accent\) 34%, transparent\);[\s\S]*background: color-mix\(in srgb, var\(--main-bg\) 52%, transparent\);[\s\S]*opacity: 1;/,
+  );
 });
 
 test("显示切换按钮默认开启并接入设置草稿、应用和持久化", () => {
@@ -103,10 +122,7 @@ test("显示切换按钮默认开启并接入设置草稿、应用和持久化",
     dialog,
     /key: "showViewerStepButtons",[\s\S]*?label: "显示切换按钮"/,
   );
-  assert.match(
-    read,
-    /stored === null \? true : stored === "true"/,
-  );
+  assert.match(read, /stored === null \? true : stored === "true"/);
   assert.match(
     app,
     /let showViewerStepButtons = readShowViewerStepButtons\(\)[\s\S]*classList\.toggle\(\s*"hide-viewer-step-buttons",\s*!showViewerStepButtons/,

@@ -1,5 +1,9 @@
 /* 幻灯片独立播放层：深色沉浸画面，所有控件都浮在照片之上。 */
 
+:where(:focus, :focus-visible) {
+  outline: none !important;
+}
+
 .album-slideshow {
   --slideshow-control-bg: rgba(24, 24, 27, 0.52);
   --slideshow-control-border: rgba(255, 255, 255, 0.18);

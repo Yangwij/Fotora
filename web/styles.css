@@ -238,8 +238,17 @@ html.color-mode-switching *::after {
   transition: none !important;
 }
 
-:focus-visible {
-  outline-color: var(--accent);
+/* 键盘焦点继续用于输入和快捷键分发，但不再绘制任何可见焦点框。 */
+:where(:focus, :focus-visible) {
+  outline: none !important;
+}
+:where(
+  .sidebar-collapse-btn:focus-visible .sidebar-rail-visual,
+  .trash-album-card:focus-visible .cover-frame,
+  .library-picker-album-card:focus-visible .cover-frame,
+  .photo-wall-library-card:focus-visible .cover-frame
+) {
+  outline: none !important;
 }
 
 html,
@@ -2743,6 +2752,23 @@ html.blur-titlebar:not(.transparent-titlebar)
   display: block;
   fill: currentColor;
 }
+#albumMenuBtn .hamburger-icon rect {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition:
+    transform var(--menu-motion-duration) var(--ease-in-out),
+    opacity var(--motion-duration-feedback) var(--ease-out);
+}
+#albumMenuBtn.is-filmstrip-exit .hamburger-icon rect:nth-child(1) {
+  transform: translateY(5px) rotate(45deg);
+}
+#albumMenuBtn.is-filmstrip-exit .hamburger-icon rect:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(0.24);
+}
+#albumMenuBtn.is-filmstrip-exit .hamburger-icon rect:nth-child(3) {
+  transform: translateY(-5px) rotate(-45deg);
+}
 #albumMenuBtn:hover,
 #albumMenuBtn.is-open {
   background: var(--accent-hover);
@@ -2802,6 +2828,7 @@ html.blur-titlebar:not(.transparent-titlebar)
   .title-rename-btn,
   .title-rename-btn .rename-icon,
   #albumMenuBtn .hamburger-icon,
+  #albumMenuBtn .hamburger-icon rect,
   #albumMenuBtn .menu-edit-confirm-icon,
   #albumMenuBtn::before,
   .toolbar-center {
@@ -3702,24 +3729,20 @@ html.context-preview-open .library-timeline-scrubber {
 
 .library-timeline-scrubber.is-hovering .library-timeline-track,
 .library-timeline-scrubber.is-dragging .library-timeline-track,
-.library-timeline-scrubber.is-focus-visible .library-timeline-track,
 .library-timeline-scrubber.always-visible .library-timeline-track,
 .library-timeline-scrubber.is-hovering .library-timeline-thumb,
 .library-timeline-scrubber.is-dragging .library-timeline-thumb,
-.library-timeline-scrubber.is-focus-visible .library-timeline-thumb,
 .library-timeline-scrubber.always-visible .library-timeline-thumb {
   opacity: 1;
 }
 
 .library-timeline-scrubber.is-hovering .library-timeline-thumb,
-.library-timeline-scrubber.is-dragging .library-timeline-thumb,
-.library-timeline-scrubber.is-focus-visible .library-timeline-thumb {
+.library-timeline-scrubber.is-dragging .library-timeline-thumb {
   background: var(--accent);
 }
 
 .library-timeline-scrubber.is-hovering .library-timeline-tick,
-.library-timeline-scrubber.is-dragging .library-timeline-tick,
-.library-timeline-scrubber.is-focus-visible .library-timeline-tick {
+.library-timeline-scrubber.is-dragging .library-timeline-tick {
   opacity: 1;
 }
 
@@ -5200,6 +5223,10 @@ body.filmstrip-view-mode #albumMenuBtn {
 .viewer[hidden] {
   display: none;
 }
+.viewer:focus,
+.viewer:focus-visible {
+  outline: none;
+}
 /* 查看器打开时，顶部原先用于拖动 / 双击最大化的区域不能再吞掉单击；
    否则点在顶部白区时页面收不到 click，关不掉查看器。 */
 body.viewer-open .toolbar,
@@ -5331,16 +5358,12 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
 .viewer-meta {
   position: absolute;
   right: 10px;
-  bottom: 8px;
+  bottom: 5px;
   z-index: 4;
   display: flex;
   align-items: center;
   gap: 7px;
   pointer-events: none;
-}
-/* 胶片栏是底边浮层；计数胶囊让到照片栏上方，避免压住最右侧缩略图。 */
-.viewer:has(#viewerFilmstrip:not([hidden])) .viewer-meta {
-  bottom: 84px;
 }
 .viewer-favorite {
   display: block;
@@ -5457,7 +5480,17 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
   z-index: 6;
   width: 38px;
   height: 38px;
-  background: rgba(20, 20, 23, 0.42);
+  /* 胶片画布是浅色的大面积留白，按钮沿用查看器的半透明灰会显得发脏。
+     这里用主背景色作白色圆底、主题强调色作箭头，让翻页控件与当前主题
+     保持同一色相；细描边和轻阴影负责与画布拉开层次。 */
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--accent);
+  background: var(--main-bg);
+  box-shadow:
+    0 6px 18px color-mix(in srgb, var(--text) 12%, transparent),
+    0 1px 3px color-mix(in srgb, var(--text) 9%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 [data-filmstrip-stage] > .filmstrip-step-button.is-prev {
   left: 18px;
@@ -5468,6 +5501,22 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
 [data-filmstrip-stage] > .filmstrip-step-button svg {
   width: 19px;
   height: 19px;
+}
+[data-filmstrip-stage] > .filmstrip-step-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--main-bg) 92%, var(--accent));
+  box-shadow:
+    0 8px 22px color-mix(in srgb, var(--text) 15%, transparent),
+    0 1px 3px color-mix(in srgb, var(--text) 11%, transparent);
+}
+[data-filmstrip-stage] > .filmstrip-step-button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--main-bg) 86%, var(--accent));
+}
+[data-filmstrip-stage] > .filmstrip-step-button:disabled {
+  border-color: transparent;
+  color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--main-bg) 52%, transparent);
+  box-shadow: none;
+  opacity: 1;
 }
 
 /* 查看器胶片栏是独立浮层：不参与舞台网格，也不改变照片适配尺寸。 */
@@ -5551,10 +5600,18 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
   border-radius: 8px;
   opacity: 0.85;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  /* 选中框必须一次到位；若连 border-color 一起过渡，会先闪过默认色描边。 */
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
 }
 .viewer-filmstrip:not(.map-filmstrip) .viewer-filmstrip-thumb.is-current {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  z-index: 1;
+  /* 与地图照片栏使用同一套选中语言，避免黑色框内再出现白色细线。 */
+  border: 2px solid var(--accent);
+  box-shadow: none;
   opacity: 1;
+  transform: scale(1.04);
 }
 .viewer-filmstrip .viewer-filmstrip-thumb:hover {
   opacity: 1;
@@ -5571,12 +5628,6 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-}
-.viewer-filmstrip .viewer-filmstrip-thumb.is-current::after {
-  /* 黑色选中框与白色细线作为照片上方的内描边，直接贴合图片边缘。 */
-  box-shadow:
-    inset 0 0 0 2.5px #111,
-    inset 0 0 0 3.5px rgba(255, 255, 255, 0.82);
 }
 .viewer-filmstrip .viewer-filmstrip-thumb:focus-visible {
   outline-offset: -2px;
@@ -9141,20 +9192,25 @@ body.resizing .album-map-host iframe {
 }
 /* 左右边缘柔化：可滚动时两端渐隐（地图融入影像、查看器融入底色），
    替代生硬裁切；内容不足一屏（.is-short 居中）时不遮罩。
+   遮罩放在固定外层，避免拖动滚动层时 GPU 在裁切边反复留下 1px 接缝。
    地图与查看器照片栏共用此规则。 */
-.viewer-filmstrip .viewer-filmstrip-track:not(.is-short) {
+.viewer-filmstrip:has(.viewer-filmstrip-track:not(.is-short)) {
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent 0,
+    transparent 2px,
     #000 32px,
     #000 calc(100% - 32px),
+    transparent calc(100% - 2px),
     transparent 100%
   );
   mask-image: linear-gradient(
     90deg,
     transparent 0,
+    transparent 2px,
     #000 32px,
     #000 calc(100% - 32px),
+    transparent calc(100% - 2px),
     transparent 100%
   );
 }

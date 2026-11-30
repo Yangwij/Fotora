@@ -10,23 +10,51 @@ const app = fs.readFileSync(path.join(root, "web", "app.js"), "utf8");
 const html = fs.readFileSync(path.join(root, "web", "index.html"), "utf8");
 const css = fs.readFileSync(path.join(root, "web", "styles.css"), "utf8");
 
-test("空格快速预览鼠标所在项目，并可再次按空格关闭", () => {
+test("空格打开与左键相同的查看器，并可再次按空格关闭照片", () => {
   const keys = app.slice(
     app.indexOf("function tileUnderPointer()"),
     app.indexOf("/* ------------------------------ 启动"),
   );
+  const viewerKeys = app.slice(
+    app.indexOf("function handleViewerKey("),
+    app.indexOf("function tileUnderPointer()"),
+  );
+  const openGalleryViewer = app.slice(
+    app.indexOf("function openGalleryViewer("),
+    app.indexOf('$("#content").addEventListener("click"'),
+  );
 
   assert.match(
-    keys,
-    /if \(contextMenuOpen\) \{[\s\S]*?dataset\.contextMode === "preview"[\s\S]*?closeItemContextMenu\(false\);/,
+    openGalleryViewer,
+    /state\.cursor = index;[\s\S]*?syncGalleryTabStops\(\);[\s\S]*?return openViewer\([\s\S]*?state\.activeId === "photoWall" \? \{ cropEntry: "viewer" \} : undefined/,
   );
   assert.match(
     keys,
-    /if \(key === " " && !state\.select && !e\.repeat\) \{\s*const hoveredTile = tileUnderPointer\(\);\s*if \(hoveredTile && canOpenItemContext\(hoveredTile\)\)/,
+    /if \(key === " " && !state\.select && !e\.repeat\) \{\s*const hoveredTile = tileUnderPointer\(\);\s*if \(hoveredTile\) \{\s*e\.preventDefault\(\);\s*openGalleryViewer\(Number\(hoveredTile\.dataset\.index\)\);/,
+  );
+  assert.doesNotMatch(keys, /mode: "preview"/);
+  assert.match(
+    viewerKeys,
+    /if \(\s*key === " " &&\s*!e\.repeat &&\s*state\.items\[viewerIndex\]\?\.kind === "photo"\s*\) \{\s*e\.preventDefault\(\);\s*closeViewerWithBackgroundAnimation\(\);/,
   );
   assert.match(
-    keys,
-    /openItemContextMenu\(Number\(hoveredTile\.dataset\.index\), hoveredTile, \{\s*mode: "preview",\s*keyboard: false,/,
+    app,
+    /if \(state\.select\) \{[\s\S]*?return toggleSelected\(index, tile\);\s*\}\s*return openGalleryViewer\(index\);/,
+  );
+});
+
+test("全应用获得键盘焦点时不显示任何焦点描边", () => {
+  assert.match(
+    css,
+    /:where\(:focus, :focus-visible\)\s*\{\s*outline:\s*none\s*!important;/,
+  );
+  assert.match(
+    css,
+    /\.sidebar-collapse-btn:focus-visible \.sidebar-rail-visual,[\s\S]*?\.trash-album-card:focus-visible \.cover-frame,[\s\S]*?\.library-picker-album-card:focus-visible \.cover-frame,[\s\S]*?\.photo-wall-library-card:focus-visible \.cover-frame\s*\)\s*\{\s*outline:\s*none\s*!important;/,
+  );
+  assert.match(
+    css,
+    /\.viewer:focus,\s*\.viewer:focus-visible\s*\{\s*outline:\s*none;/,
   );
 });
 
@@ -128,16 +156,15 @@ test("无 GPS 项目修改时间后不会被误判为位于 (0, 0)", () => {
     app.indexOf("function contextMapLocation("),
     app.indexOf("function contextMapPreviewKey("),
   );
-  const getLocation = new Function(
-    `${location}\nreturn contextMapLocation;`,
-  )();
+  const getLocation = new Function(`${location}\nreturn contextMapLocation;`)();
 
   assert.match(
     location,
     /rawLat == null\s*\|\|\s*rawLon == null\s*\|\|\s*String\(rawLat\)\.trim\(\) === ""\s*\|\|\s*String\(rawLon\)\.trim\(\) === ""/,
   );
   assert.ok(
-    location.indexOf("rawLat == null") < location.indexOf("const lat = Number(rawLat)"),
+    location.indexOf("rawLat == null") <
+      location.indexOf("const lat = Number(rawLat)"),
   );
   assert.equal(getLocation({ gps_lat: null, gps_lon: null }), null);
   assert.equal(getLocation({ gps_lat: "", gps_lon: "121.4737" }), null);
@@ -216,10 +243,7 @@ test("Ctrl 右键只显示当前项目可还原的位置、设备和时间", () 
     app.indexOf("async function ensureProgressiveTileRendered("),
   );
 
-  assert.match(
-    rows,
-    /\["还原位置", "restoreLocation", "restore-location"\]/,
-  );
+  assert.match(rows, /\["还原位置", "restoreLocation", "restore-location"\]/);
   assert.match(rows, /\["还原设备", "restoreCamera", "restore-camera"\]/);
   assert.match(rows, /\["还原时间", "restoreDate", "restore-date"\]/);
   assert.match(rows, /hasRestorableLocation\(item\)/);
@@ -383,11 +407,9 @@ test("Ctrl 右键菜单与信息卡使用一致的视觉圆角", () => {
   assert.match(continuousCorners, /corner-shape:\s*squircle;/);
 });
 
-test("快捷键表说明鼠标悬停空格快速预览", () => {
-  assert.match(
-    html,
-    /<span>快速预览鼠标所在项目<\/span[\s\S]*?<kbd>空格<\/kbd>/,
-  );
+test("快捷键表说明空格打开项目并退出照片查看", () => {
+  assert.match(html, /<span>打开鼠标所在项目<\/span[\s\S]*?<kbd>空格<\/kbd>/);
+  assert.match(html, /<span>退出照片查看<\/span[\s\S]*?<kbd>空格<\/kbd>/);
 });
 
 test("视频右键详情隔离视频合成层并去掉整块毛玻璃矩形", () => {

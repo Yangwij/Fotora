@@ -60,7 +60,96 @@ test("空内容树不会进入普通图库缓存，强制恢复时会重新生�
   assert.ok(cacheSet > emptyGuard, "空内容防线必须位于写入缓存之前");
   assert.match(
     app,
-    /function render\(\{[\s\S]*?force = false,[\s\S]*?let reusedContentView = Boolean\(\s*!force &&/,
+    /function render\(\{[\s\S]*?force = false,[\s\S]*?let reusedContentView = Boolean\(\s*!force &&\s*nextContentView &&\s*content\.childElementCount &&/,
+  );
+});
+
+test("相簿地图关闭后恢复来源视图，空内容会强制重建并继续重试", () => {
+  const close = sourceBetween(
+    "function closeAlbumMap(",
+    "let viewerMapContext",
+  );
+  assert.match(close, /restoreAlbumMapSourceSurface\(content, returnScroll\)/);
+  assert.match(
+    close,
+    /requestAnimationFrame\(\(\) => \{\s*if \(!content\.childElementCount && !state\.albumMapOpen\) \{\s*restoreAlbumMapSourceSurface\(content, returnScroll\);/,
+  );
+
+  const restore = sourceBetween(
+    "function restoreAlbumMapSourceSurface(",
+    "function revealLocationAssignSavedItemsAfterReturn(",
+  );
+  assert.match(restore, /releaseStalePhotoWallFreezeForPrimarySurface\(\);/);
+  const release = sourceBetween(
+    "function releaseStalePhotoWallFreezeForPrimarySurface(",
+    "function restoreAlbumMapSourceSurface(",
+  );
+  assert.match(release, /"photo-wall-backdrop"/);
+  assert.match(release, /"photo-wall-backdrop-animating"/);
+  assert.match(release, /"photo-wall-backdrop-restoring"/);
+  assert.match(release, /hasBackdropResidue/);
+  assert.match(release, /releasePhotoWallBackdrop\(\);/);
+  assert.match(
+    restore,
+    /if \(!content\.childElementCount && !isAlbumMapView\(\)\) \{\s*render\(\{ force: true \}\);/,
+  );
+  assert.match(restore, /scheduleOrdinarySurfaceRecovery\(\{ force: true \}\)/);
+
+  const recovery = sourceBetween(
+    "function restoreOrdinarySurfaceAfterOverlay(",
+    "function syncSelectionBar()",
+  );
+  assert.match(recovery, /const rendered = render\(\{ force: true \}\);/);
+  assert.match(
+    recovery,
+    /if \(!rendered \|\| !content\.childElementCount\) return false;/,
+  );
+  assert.match(
+    recovery,
+    /ordinarySurfaceRecoveryForce = forceRender;\s*retry\(\);/,
+  );
+});
+
+test("相簿地图返回恢复进入前的胶片视图与缩放位置", () => {
+  const snapshot = sourceBetween(
+    "function snapshotCurrentView()",
+    'window.addEventListener("fotora:slideshow-state-change"',
+  );
+  assert.match(snapshot, /albumMapReturnFilmstrip:/);
+
+  const open = sourceBetween(
+    "function openAlbumMap(",
+    "function recoveredAlbumMapItems(",
+  );
+  assert.match(
+    open,
+    /const recoveredFilmstrip = recovered\?\.albumMapReturnFilmstrip;/,
+  );
+  assert.match(
+    open,
+    /state\.albumMapReturnFilmstrip = recoveredFilmstrip\?\.enabled/,
+  );
+  assert.match(open, /zoom: state\.filmstripZoom/);
+
+  const close = sourceBetween(
+    "function closeAlbumMap(",
+    "let viewerMapContext",
+  );
+  assert.match(
+    close,
+    /const returnFilmstrip = state\.albumMapReturnFilmstrip;/,
+  );
+  assert.match(
+    close,
+    /state\.filmstrip = returnFilmstrip\?\.enabled === true;/,
+  );
+  assert.match(
+    close,
+    /state\.filmstripZoom = Number\(returnFilmstrip\.zoom\) \|\| 1;/,
+  );
+  assert.match(
+    close,
+    /state\.filmstripRotation = Number\(returnFilmstrip\.rotation\) \|\| 0;/,
   );
 });
 
@@ -117,7 +206,10 @@ test("照片墙、地图、胶片、放映、查看器和侧栏切换都接入�
     "function closeAlbumMap(",
     "let viewerMapContext",
   );
-  assert.match(albumMap, /scheduleOrdinarySurfaceRecovery\(\)/);
+  assert.match(
+    albumMap,
+    /restoreAlbumMapSourceSurface\(content, returnScroll\)/,
+  );
 
   const viewer = sourceBetween(
     "function closeViewer({",

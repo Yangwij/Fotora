@@ -62,6 +62,27 @@ test("revision 不变时仍会重试积压的外部更新", () => {
   assert.match(flush, /applyExternalUpdate\(\{ force: true \}\)/);
 });
 
+test("外部刷新自行捕获并恢复时间线锚点", () => {
+  const from = app.indexOf("async function applyExternalUpdate(");
+  const body = app.slice(
+    from,
+    app.indexOf("async function flushPendingUpdate()"),
+  );
+  const anchorDeclaration = body.indexOf("const photoAnchor =");
+  const stateRequest = body.indexOf('const data = await api("/api/state")');
+
+  assert.ok(from >= 0 && body.length > 0);
+  assert.ok(anchorDeclaration >= 0, "外部刷新必须声明自己的时间线锚点");
+  assert.ok(
+    anchorDeclaration < stateRequest,
+    "时间线锚点必须在应用新状态前捕获",
+  );
+  assert.match(
+    body,
+    /if \(photoAnchor\) scrollToLibraryTimelineAnchor\(photoAnchor\)/,
+  );
+});
+
 test("等待激活的新图库不会把自己永久判成必须延迟", () => {
   const defer = app.slice(
     app.indexOf("function shouldDeferLiveRefresh()"),

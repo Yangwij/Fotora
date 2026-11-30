@@ -4,10 +4,11 @@
   const DRAG_MOVE_PX = 4;
   const RECENT_WINDOW_MS = 120;
   const RISE_SECONDS = 0.032;
-  const FRICTION = 9.5;
+  const FRICTION = 7.5;
   const MIN_RELEASE_SPEED = 0.15;
   const MAX_RELEASE_SPEED = 1.7;
-  const MAX_DURATION_MS = 760;
+  /* 最高释放速度约在 753ms 衰减到终止阈值，800ms 只作无感兜底。 */
+  const MAX_DURATION_MS = 800;
   const BEARING_PER_PX = 0.22;
   const PITCH_PER_PX = 0.2;
 

@@ -134,7 +134,7 @@ test("地图照片栏左右边缘渐隐柔化，仅可滚动时生效", () => {
   const css = read("web/styles.css");
   assert.match(
     css,
-    /\.viewer-filmstrip \.viewer-filmstrip-track:not\(\.is-short\) \{[\s\S]*?mask-image: linear-gradient\([\s\S]*?transparent 0,[\s\S]*?#000 32px,[\s\S]*?calc\(100% - 32px\),[\s\S]*?transparent 100%/,
+    /\.viewer-filmstrip:has\(\.viewer-filmstrip-track:not\(\.is-short\)\) \{[\s\S]*?mask-image: linear-gradient\([\s\S]*?transparent 0,[\s\S]*?transparent 2px,[\s\S]*?#000 32px,[\s\S]*?calc\(100% - 32px\),[\s\S]*?transparent calc\(100% - 2px\),[\s\S]*?transparent 100%/,
   );
   /* 不足一屏居中时不遮罩 */
   assert.match(

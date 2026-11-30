@@ -13,13 +13,24 @@ test("退出相簿地图直接恢复照片且不重播入场", () => {
   );
   assert.match(
     closeAlbumMap,
+    /restoreAlbumMapSourceSurface\(content, returnScroll\)/,
+  );
+  const restore = app.slice(
+    app.indexOf("function restoreAlbumMapSourceSurface"),
+    app.indexOf(
+      "function revealLocationAssignSavedItemsAfterReturn",
+      app.indexOf("function restoreAlbumMapSourceSurface"),
+    ),
+  );
+  assert.match(
+    restore,
     /render\(\);[\s\S]*content\.scrollTop = returnScroll;[\s\S]*syncVirtualPhotoGridWindowNow\(\);[\s\S]*revealRightContent\(\{ animateEntrance: false \}\);/,
   );
   assert.doesNotMatch(
     closeAlbumMap,
     /requestAnimationFrame\([\s\S]*scrollTop = returnScroll/,
   );
-  assert.doesNotMatch(closeAlbumMap, /revealAlbumPhotos\(|revealAlbumCards\(/);
+  assert.doesNotMatch(restore, /revealAlbumPhotos\(|revealAlbumCards\(/);
 });
 
 test("地图退出只淡化地图，不再移动或淡化照片区", () => {

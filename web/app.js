@@ -225,6 +225,7 @@ const state = {
   albumMapItems: [] /* 相簿地图照片；分配模式下包含未定位照片 */,
   albumMapFitToken: 0 /* 每次进入相簿地图都要求重新按分布取景 */,
   albumMapReturnScroll: 0 /* 返回相簿时恢复的滚动位置 */,
+  albumMapReturnFilmstrip: null /* 返回相簿时恢复进入地图前的胶片视图 */,
   busy: "" /* 正在忙什么，显示在顶部状态条 */,
   rootImport: null /* 正在进行的图库导入；底栏据此显示取消按钮 */,
   exportTask: null /* 正在进行的项目导出；底栏据此显示进度与取消按钮 */,
@@ -2204,6 +2205,16 @@ function snapshotCurrentView() {
     albumMapReturnScroll: state.albumMapOpen
       ? Math.max(0, Number(state.albumMapReturnScroll) || 0)
       : 0,
+    albumMapReturnFilmstrip:
+      state.albumMapOpen && state.albumMapReturnFilmstrip
+        ? {
+            enabled: state.albumMapReturnFilmstrip.enabled === true,
+            zoom: Number(state.albumMapReturnFilmstrip.zoom) || 1,
+            panX: Number(state.albumMapReturnFilmstrip.panX) || 0,
+            panY: Number(state.albumMapReturnFilmstrip.panY) || 0,
+            rotation: Number(state.albumMapReturnFilmstrip.rotation) || 0,
+          }
+        : null,
     locationAssignTarget: hasTarget ? { lat: targetLat, lon: targetLon } : null,
     locationAssignSavedIds:
       state.albumMapOpen && state.albumMapAssignMode
@@ -2622,6 +2633,7 @@ function fallbackToAllAlbums() {
   state.albumMapOpen = false;
   state.albumMapAssignMode = false;
   state.albumMapItems = [];
+  state.albumMapReturnFilmstrip = null;
   resetTransientAlbumFilters();
   state.zoomAnchorId = null;
   /* 档位只属于刚刚离开的那次浏览。 */
@@ -6692,6 +6704,7 @@ function setFilmstripMode(enabled) {
     }
   }
   closeMenu({ duration: 0 });
+  syncFilmstripMenuButtonState();
   render();
   if (!state.filmstrip) scheduleOrdinarySurfaceRecovery();
   if (!state.filmstrip && returnIndex >= 0) {
@@ -6701,6 +6714,23 @@ function setFilmstripMode(enabled) {
       const settledTile = tileAt(returnIndex);
       centerContentTile(settledTile);
     });
+  }
+}
+
+function syncFilmstripMenuButtonState() {
+  const button = $("#albumMenuBtn");
+  if (!button) return;
+  button.classList.toggle("is-filmstrip-exit", state.filmstrip);
+  button.setAttribute(
+    "aria-label",
+    state.filmstrip ? "退出胶片预览" : "更多显示选项",
+  );
+  if (state.filmstrip) {
+    button.removeAttribute("aria-haspopup");
+    button.removeAttribute("aria-expanded");
+  } else {
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
   }
 }
 
@@ -7353,12 +7383,6 @@ $("#libraryTimelineScrubber").addEventListener(
   "pointercancel",
   endLibraryTimelineScrub,
 );
-$("#libraryTimelineScrubber").addEventListener("focus", () => {
-  $("#libraryTimelineScrubber").classList.add("is-focus-visible");
-});
-$("#libraryTimelineScrubber").addEventListener("blur", () => {
-  $("#libraryTimelineScrubber").classList.remove("is-focus-visible");
-});
 $("#libraryTimelineScrubber").addEventListener(
   "keydown",
   handleLibraryTimelineKey,
@@ -10384,6 +10408,24 @@ function openAlbumMap(
   state.albumMapReturnScroll = Number.isFinite(recoveredScroll)
     ? Math.max(0, recoveredScroll)
     : $("#content").scrollTop;
+  const recoveredFilmstrip = recovered?.albumMapReturnFilmstrip;
+  state.albumMapReturnFilmstrip = recoveredFilmstrip?.enabled
+    ? {
+        enabled: true,
+        zoom: Number(recoveredFilmstrip.zoom) || 1,
+        panX: Number(recoveredFilmstrip.panX) || 0,
+        panY: Number(recoveredFilmstrip.panY) || 0,
+        rotation: Number(recoveredFilmstrip.rotation) || 0,
+      }
+    : state.filmstrip
+      ? {
+          enabled: true,
+          zoom: state.filmstripZoom,
+          panX: state.filmstripPanX,
+          panY: state.filmstripPanY,
+          rotation: state.filmstripRotation,
+        }
+      : null;
   state.albumMapAssignMode = assignMode;
   state.albumMapItems = visibleMedia;
   albumMapEntryFade = beginMapEntryFade();
@@ -10443,6 +10485,7 @@ function restoreAlbumMapFromSnapshot(snapshot) {
       state.albumMapOpen = false;
       state.albumMapAssignMode = false;
       state.albumMapItems = [];
+      state.albumMapReturnFilmstrip = null;
       return false;
     }
     locationAssignSavedIds.clear();
@@ -10485,6 +10528,53 @@ function openLocationAssign(items) {
   return openAlbumMap(media, { assignMode: true });
 }
 
+/* 地图关闭时，照片墙通常早已退出。若初始化/退场被中断，旧冻结尾门
+   仍可能阻止普通内容 render；地图本身是当前唯一主视图，此时可以安全释放。 */
+function releaseStalePhotoWallFreezeForPrimarySurface() {
+  const app = $(".app");
+  const backdropClasses = [
+    "photo-wall-backdrop",
+    "photo-wall-backdrop-animating",
+    "photo-wall-backdrop-restoring",
+  ];
+  const hasBackdropResidue =
+    backdropClasses.some((name) => app?.classList.contains(name)) ||
+    document.body.classList.contains("photo-wall-active") ||
+    document.body.classList.contains("photo-wall-exiting");
+  if (
+    state.photoWall ||
+    photoWallFrame ||
+    photoWallTransition !== "idle" ||
+    (!photoWallDomFrozen && !hasBackdropResidue)
+  ) {
+    return false;
+  }
+  pendingRenderAfterPhotoWall = false;
+  releasePhotoWallBackdrop();
+  return true;
+}
+
+/* 地图不是替换图库数据，而是覆盖在来源视图上。关闭时必须先恢复同一
+   来源视图，不能把一次失败的缓存恢复留成空白页。 */
+function restoreAlbumMapSourceSurface(content, returnScroll) {
+  releaseStalePhotoWallFreezeForPrimarySurface();
+  render();
+  if (!content.childElementCount && !isAlbumMapView()) {
+    render({ force: true });
+  }
+  if (!isAlbumMapView()) {
+    content.scrollTop = returnScroll;
+    syncVirtualPhotoGridWindowNow();
+  }
+  if (content.childElementCount) {
+    /* 返回时直接恢复缓存里的照片；清掉可能残留的透明状态，但不重播入场。 */
+    revealRightContent({ animateEntrance: false });
+  } else {
+    scheduleOrdinarySurfaceRecovery({ force: true });
+  }
+  return content.childElementCount > 0;
+}
+
 /* 调整位置会改变“已有位置 / 已有修改”的筛选归属。若当前筛选会把刚
    调整的项目排除，返回图库或相簿前统一切回“全部”，避免列表空白。 */
 function revealLocationAssignSavedItemsAfterReturn() {
@@ -10507,26 +10597,31 @@ function closeAlbumMap({ force = false } = {}) {
   )
     return;
   const returnScroll = state.albumMapReturnScroll;
+  const returnFilmstrip = state.albumMapReturnFilmstrip;
   const resetLocationFilter =
     state.albumMapAssignMode && revealLocationAssignSavedItemsAfterReturn();
   state.albumMapOpen = false;
   state.albumMapAssignMode = false;
   state.albumMapItems = [];
+  state.albumMapReturnFilmstrip = null;
   locationAssignSavedIds.clear();
   locationAssignTarget = null;
   locationAssignSaving = false;
   albumMapSelectedId = null;
-  state.items = visibleAlbumItems();
-  render();
-  const content = $("#content");
-  if (!isAlbumMapView()) {
-    content.scrollTop = returnScroll;
-    syncVirtualPhotoGridWindowNow();
+  state.filmstrip = returnFilmstrip?.enabled === true;
+  if (state.filmstrip) {
+    state.filmstripZoom = Number(returnFilmstrip.zoom) || 1;
+    state.filmstripPanX = Number(returnFilmstrip.panX) || 0;
+    state.filmstripPanY = Number(returnFilmstrip.panY) || 0;
+    state.filmstripRotation = Number(returnFilmstrip.rotation) || 0;
   }
-  /* 返回时直接恢复缓存里的照片；清掉可能残留的透明状态，但不重播入场。 */
-  revealRightContent({ animateEntrance: false });
-  scheduleOrdinarySurfaceRecovery();
+  state.items = visibleAlbumItems();
+  const content = $("#content");
+  restoreAlbumMapSourceSurface(content, returnScroll);
   requestAnimationFrame(() => {
+    if (!content.childElementCount && !state.albumMapOpen) {
+      restoreAlbumMapSourceSurface(content, returnScroll);
+    }
     resumeContextMapPrewarmIfPossible();
   });
   if (resetLocationFilter) {
@@ -17800,6 +17895,7 @@ function render({
   let reusedContentView = Boolean(
     !force &&
     nextContentView &&
+    content.childElementCount &&
     renderedContentView?.key === nextContentView.key,
   );
   let nextProgressiveGridBatch = null;
@@ -18006,6 +18102,7 @@ function restoreOrdinarySurfaceAfterOverlay({ force = false } = {}) {
   if (presentationOverlayOwnsPrimarySurface()) return false;
   const content = $("#content");
   if (!content || (!force && !ordinarySurfaceNeedsRecovery())) return false;
+  releaseStalePhotoWallFreezeForPrimarySurface();
   ordinarySurfaceRecoveryRendering = true;
   try {
     content.hidden = false;
@@ -18021,7 +18118,8 @@ function restoreOrdinarySurfaceAfterOverlay({ force = false } = {}) {
       "viewer-open",
       "viewer-returning",
     );
-    render({ force: true });
+    const rendered = render({ force: true });
+    if (!rendered || !content.childElementCount) return false;
     revealRightContent({ animateEntrance: false });
     return true;
   } finally {
@@ -18032,22 +18130,37 @@ function restoreOrdinarySurfaceAfterOverlay({ force = false } = {}) {
 function scheduleOrdinarySurfaceRecovery({ force = false, delay = 0 } = {}) {
   ordinarySurfaceRecoveryForce ||= force;
   if (ordinarySurfaceRecoveryTimer) return;
+  const retry = () => {
+    ordinarySurfaceRecoveryAttempts += 1;
+    if (ordinarySurfaceRecoveryAttempts < 24) {
+      ordinarySurfaceRecoveryTimer = window.setTimeout(check, 100);
+      return true;
+    }
+    ordinarySurfaceRecoveryAttempts = 0;
+    ordinarySurfaceRecoveryForce = false;
+    return false;
+  };
   const check = () => {
     ordinarySurfaceRecoveryTimer = 0;
     if (presentationOverlayOwnsPrimarySurface()) {
-      ordinarySurfaceRecoveryAttempts += 1;
-      if (ordinarySurfaceRecoveryAttempts < 24) {
-        ordinarySurfaceRecoveryTimer = window.setTimeout(check, 100);
-      } else {
-        ordinarySurfaceRecoveryAttempts = 0;
-        ordinarySurfaceRecoveryForce = false;
-      }
+      retry();
       return;
     }
     const forceRender = ordinarySurfaceRecoveryForce;
-    ordinarySurfaceRecoveryAttempts = 0;
     ordinarySurfaceRecoveryForce = false;
-    restoreOrdinarySurfaceAfterOverlay({ force: forceRender });
+    if (!forceRender && !ordinarySurfaceNeedsRecovery()) {
+      ordinarySurfaceRecoveryAttempts = 0;
+      return;
+    }
+    if (
+      !restoreOrdinarySurfaceAfterOverlay({ force: forceRender }) &&
+      ordinarySurfaceNeedsRecovery()
+    ) {
+      ordinarySurfaceRecoveryForce = forceRender;
+      retry();
+      return;
+    }
+    ordinarySurfaceRecoveryAttempts = 0;
   };
   ordinarySurfaceRecoveryTimer = window.setTimeout(check, Math.max(0, delay));
 }
@@ -19974,6 +20087,7 @@ async function selectAlbumWithContentHandoff(
   state.albumMapOpen = false;
   state.albumMapAssignMode = false;
   state.albumMapItems = [];
+  state.albumMapReturnFilmstrip = null;
   state.photoWall = false;
   state.photoWallAlbumId = null;
   state.masonryWallAlbumId = null;
@@ -20139,6 +20253,7 @@ async function select(id) {
   state.albumMapOpen = false;
   state.albumMapAssignMode = false;
   state.albumMapItems = [];
+  state.albumMapReturnFilmstrip = null;
   state.photoWall = false;
   state.photoWallAlbumId = null;
   state.masonryWallAlbumId = null;
@@ -21348,6 +21463,18 @@ $("#trashNavBtn").addEventListener("click", (event) => {
   select("trash");
 });
 
+function openGalleryViewer(index) {
+  if (!Number.isInteger(index) || !state.items[index]) return;
+  state.cursor = index;
+  syncGalleryTabStops();
+  const item = state.items[index];
+  if (item) state.zoomAnchorId = item.id;
+  return openViewer(
+    index,
+    state.activeId === "photoWall" ? { cropEntry: "viewer" } : undefined,
+  );
+}
+
 $("#content").addEventListener("click", (e) => {
   const filmstripStep = e.target.closest("[data-filmstrip-step]");
   if (filmstripStep && state.filmstrip) {
@@ -21574,10 +21701,7 @@ $("#content").addEventListener("click", (e) => {
       if (selectionClickGuardUntil > performance.now()) return;
       return toggleSelected(index, tile);
     }
-    return openViewer(
-      index,
-      state.activeId === "photoWall" ? { cropEntry: "viewer" } : undefined,
-    );
+    return openGalleryViewer(index);
   }
 });
 
@@ -23772,11 +23896,6 @@ async function moveSelectedTo(albumId) {
   const beforeLayout = capturePhotoLayout();
   const previousItemIds = state.items.map((item) => Number(item.id));
   const scrollTop = $("#content").scrollTop;
-  const photoAnchor =
-    state.activeId === "library" ||
-    (Number.isInteger(state.activeId) && albumById(state.activeId))
-      ? libraryTimelineAnchorSnapshot()
-      : null;
   const beforeAlbums = state.albums;
   const snapshot = capturePhotoRemovalSnapshot();
   const sourceAlbum =
@@ -24489,7 +24608,8 @@ async function saveViewerItemDate(ms, item) {
     const shown = state.items[viewerIndex];
     if (shown) {
       $("#viewerTitle").textContent = shown.name;
-      $("#viewerCounter").textContent = `${viewerIndex + 1}/${state.items.length}`;
+      $("#viewerCounter").textContent =
+        `${viewerIndex + 1}/${state.items.length}`;
       $("#viewer").classList.toggle("has-multi", state.items.length > 1);
       refreshOpenItemInfo(editedId);
     }
@@ -29459,6 +29579,10 @@ $("#albumMenuBtn").addEventListener("click", (e) => {
   e.preventDefault();
   e.stopPropagation();
   if (activeAlbumNavigationSeq) return;
+  if (state.filmstrip) {
+    setFilmstripMode(false);
+    return;
+  }
   const button = $("#albumMenuBtn");
   const kind = albumMenuKindForCurrentView();
   if (menuOpen && menuKind === kind && albumMenuEditMode) {
@@ -33770,6 +33894,11 @@ async function applyExternalUpdate({ force = false } = {}) {
     return false;
   }
   const scrollTop = $("#content").scrollTop;
+  const photoAnchor =
+    state.activeId === "library" ||
+    (Number.isInteger(state.activeId) && albumById(state.activeId))
+      ? libraryTimelineAnchorSnapshot()
+      : null;
   state.busy = "文件夹有更新，正在刷新…";
   renderStatus();
   try {
@@ -44364,6 +44493,13 @@ function handleViewerKey(e, target) {
 
   if (target instanceof Element && target.closest("#videoControls")) return;
 
+  /* 照片查看器与图库空格入口使用同一套开合语义：再按一次空格退出。 */
+  if (key === " " && !e.repeat && state.items[viewerIndex]?.kind === "photo") {
+    e.preventDefault();
+    closeViewerWithBackgroundAnimation();
+    return;
+  }
+
   /* 时间卡片自己会处理滚轮和回车；其余按键不能穿透去翻照片。 */
   if (viewerDateOpen) {
     if (key === "Escape") {
@@ -44848,15 +44984,12 @@ document.addEventListener("keydown", (e) => {
     }
   }
 
-  /* 鼠标所在的照片或视频按空格快速预览；选择模式中空格仍只负责勾选。 */
+  /* 鼠标所在的照片或视频按空格打开同一个查看器；选择模式中空格仍只负责勾选。 */
   if (key === " " && !state.select && !e.repeat) {
     const hoveredTile = tileUnderPointer();
-    if (hoveredTile && canOpenItemContext(hoveredTile)) {
+    if (hoveredTile) {
       e.preventDefault();
-      openItemContextMenu(Number(hoveredTile.dataset.index), hoveredTile, {
-        mode: "preview",
-        keyboard: false,
-      });
+      openGalleryViewer(Number(hoveredTile.dataset.index));
       return;
     }
   }
@@ -45051,6 +45184,7 @@ async function restoreActiveView() {
       state.albumMapOpen = false;
       state.albumMapAssignMode = false;
       state.albumMapItems = [];
+      state.albumMapReturnFilmstrip = null;
       state.activeId = snap.activeId;
       let restoredCollection = false;
       try {

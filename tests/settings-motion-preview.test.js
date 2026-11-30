@@ -74,13 +74,13 @@ test("设置控件使用语义化动效 token，并保留独立指示器节奏",
   );
 });
 
-test("设置弹窗提供可见焦点和低调入场，并在减少动态时移除位移", () => {
+test("设置弹窗不绘制焦点描边，并在减少动态时移除位移", () => {
   const settings = read("web/settings-dialog.css");
 
   assert.match(settings, /@starting-style\s*\{/);
   assert.match(
     settings,
-    /\.ux-settings-segment:focus-visible,[\s\S]*?outline: 2px solid var\(--accent\);[\s\S]*?outline-offset: 2px;/,
+    /:where\(:focus, :focus-visible\)\s*\{\s*outline:\s*none\s*!important;/,
   );
   assert.match(
     settings,
@@ -143,7 +143,7 @@ test("高频媒体控件使用统一反馈，但保留有意义的独立编排",
   );
   assert.match(
     map,
-    /\.location-search-clear:focus-visible,[\s\S]*?outline: 2px solid/,
+    /:where\(:focus, :focus-visible\)\s*\{\s*outline:\s*none\s*!important;/,
   );
   assert.match(
     styles,
@@ -173,12 +173,12 @@ test("设置分段选项不在快捷键表之外接管方向键或移动焦点",
   );
 });
 
-test("编辑器按钮提供统一键盘焦点和克制按压反馈", () => {
+test("编辑器按钮不显示焦点描边并保留克制按压反馈", () => {
   const editor = read("web/photo-editor.css");
 
   assert.match(
     editor,
-    /\.pe-reset-crop:focus-visible,[\s\S]*?\.pe-icon-button:focus-visible,[\s\S]*?\.pe-control:focus-visible,[\s\S]*?outline: 2px solid/,
+    /:where\(:focus, :focus-visible\)\s*\{\s*outline:\s*none\s*!important;/,
   );
   assert.match(
     editor,

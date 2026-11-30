@@ -110,51 +110,44 @@ test("编辑器配方保留旋转、镜像、拉直和透视字段", () => {
   assert.match(editor, /const displayAspect = geometryOutputAspect\(/);
 });
 
-test("裁剪与几何拥有清晰模式切换和独立工具栏", () => {
+test("编辑器只保留裁剪比例行，不再暴露几何工具", () => {
   assert.match(
     editor,
-    /class="pe-mode-switch" role="tablist" aria-label="编辑工具"/,
+    /class="pe-crop-toolbar" data-pe-crop-rail aria-label="裁剪比例"/,
   );
-  assert.match(editor, /data-pe-mode="crop"[\s\S]*?裁剪/);
-  assert.match(editor, /data-pe-mode="geometry"[\s\S]*?几何/);
-  assert.match(editor, /data-pe-rotate="-1"[\s\S]*?data-pe-rotate="1"/);
-  assert.match(editor, /data-pe-mirror/);
-  assert.match(editor, /data-pe-angle type="range"/);
-  assert.match(editor, /data-pe-reset-geometry/);
-  assert.match(css, /\.pe-mode-switch button\[aria-selected="true"\]/);
-  assert.match(
-    css,
-    /\.pe-geometry-toolbar \{[\s\S]*?max-width: calc\(100% - 24px\)/,
-  );
-  assert.match(
-    css,
-    /\.pe-geometry-button\[data-pe-rotate="-1"\] svg \{\s*transform: scaleX\(-1\);/,
-  );
-  assert.match(language, /拉直: "Straighten"/);
-  assert.match(language, /水平镜像: "Flip horizontally"/);
+  assert.match(editor, /data-pe-crop-controls role="radiogroup"/);
+  assert.match(editor, /\["free", uiText\("自由裁剪"\)\]/);
+  assert.match(editor, /\.\.\.RATIOS\.map/);
+  assert.doesNotMatch(editor, /pe-mode-switch/);
+  assert.doesNotMatch(editor, /data-pe-mode=/);
+  assert.doesNotMatch(editor, /pe-geometry|data-pe-geometry/);
+  assert.doesNotMatch(editor, /data-pe-rotate|data-pe-mirror/);
+  assert.doesNotMatch(editor, /data-pe-angle|data-pe-reset-geometry/);
+  assert.doesNotMatch(css, /pe-mode-switch|pe-geometry|pe-straighten/);
+  assert.match(language, /自由裁剪: "Free Crop"/);
 });
 
-test("几何模式不劫持裁剪缩放，并继续支持撤销重做", () => {
+test("单一裁剪界面始终接管缩放、拖动与撤销重做", () => {
+  assert.doesNotMatch(editor, /activeMode/);
   assert.match(
     editor,
-    /this\.cropOverlay\.hidden = this\.activeMode !== "crop";\s*if \(this\.activeMode === "crop"\) this\.layoutCropOverlay\(\);/,
+    /this\.cropOverlay\.hidden = false;\s*this\.layoutCropOverlay\(\);/,
   );
   assert.match(
     editor,
-    /this\.activeMode !== "crop"[\s\S]*?!event\.target\.closest\("\[data-pe-image-shell\]"\)/,
+    /!this\.open \|\|[\s\S]*?!event\.target\.closest\("\[data-pe-image-shell\]"\)/,
   );
   assert.match(
     editor,
-    /this\.activeMode !== "crop"[\s\S]*?event\.button !== 0/,
+    /this\.canvas\.addEventListener\("pointerdown",[\s\S]*?if \(!this\.open \|\| event\.button !== 0\) return;/,
   );
   assert.match(
     editor,
-    /rotateQuarterTurn\(delta\)[\s\S]*?this\.mutate\([\s\S]*?geometry\.quarterTurns - delta/,
+    /undo\(\) \{[\s\S]*?this\.recipe = this\.history\.pop\(\)/,
   );
-  assert.match(editor, /toggleMirror\(\)[\s\S]*?this\.mutate\(/);
   assert.match(
     editor,
-    /angleInput\.addEventListener\("change"[\s\S]*?this\.recordGesture\(\)/,
+    /redo\(\) \{[\s\S]*?this\.recipe = this\.redoStack\.pop\(\)/,
   );
 });
 

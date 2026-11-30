@@ -1,3 +1,12 @@
+:where(:focus, :focus-visible) {
+  outline: none !important;
+}
+.maplibregl-ctrl button:focus,
+.maplibregl-ctrl button:focus-visible,
+.maplibregl-ctrl-attrib-button:focus {
+  box-shadow: none !important;
+}
+
 :root {
   color-scheme: light dark;
   --glass-bg: rgba(250, 250, 252, 0.72);

@@ -21,11 +21,12 @@ function functionSource(name, nextName) {
   return app.slice(start, end);
 }
 
-test("查看器计数在胶片栏出现时移到照片栏上方", () => {
-  assert.match(
+test("查看器计数保持在右下角，不因胶片栏出现而上移", () => {
+  assert.doesNotMatch(
     css,
-    /\.viewer:has\(#viewerFilmstrip:not\(\[hidden\]\)\) \.viewer-meta \{\s*bottom: 84px;/,
+    /\.viewer:has\(#viewerFilmstrip:not\(\[hidden\]\)\) \.viewer-meta\s*\{/,
   );
+  assert.match(css, /\.viewer-meta\s*\{[\s\S]*?right: 10px;[\s\S]*?bottom: 5px;/);
 });
 
 test("查看器平移限制在画面范围内，边界外使用阻尼", () => {

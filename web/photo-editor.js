@@ -266,12 +266,6 @@
         <button class="pe-icon-button" data-pe-redo type="button" aria-label="重做">${icon("redo")}</button>
         <button class="pe-reset-crop" data-pe-reset-crop type="button">还原</button>
       </div>
-      <div class="pe-mode-switch" role="tablist" aria-label="编辑工具">
-        <button data-pe-mode="crop" type="button" role="tab"
-          aria-selected="true">裁剪</button>
-        <button data-pe-mode="geometry" type="button" role="tab"
-          aria-selected="false">几何</button>
-      </div>
       <div class="pe-head-right">
         <button class="pe-video-cover-button" data-pe-reset-video-cover type="button" hidden>恢复默认封面</button>
         <button class="pe-video-cover-button" data-pe-set-video-cover type="button" hidden>设为视频封面</button>
@@ -316,25 +310,6 @@
             </button>
           </div>
         </div>
-      </aside>
-      <aside class="pe-geometry-toolbar" data-pe-geometry-rail
-        aria-label="几何调整" hidden>
-        <div class="pe-geometry-actions">
-          <button class="pe-geometry-button" data-pe-rotate="-1"
-            type="button" aria-label="逆时针旋转">${icon("rotate")}</button>
-          <button class="pe-geometry-button" data-pe-rotate="1"
-            type="button" aria-label="顺时针旋转">${icon("rotate")}</button>
-          <button class="pe-geometry-button" data-pe-mirror
-            type="button" aria-label="水平镜像" aria-pressed="false">${icon("flip")}</button>
-        </div>
-        <label class="pe-straighten-control">
-          <span>拉直</span>
-          <input data-pe-angle type="range" min="-45" max="45" step="0.5"
-            value="0" aria-label="拉直角度">
-          <output data-pe-angle-output>0°</output>
-        </label>
-        <button class="pe-geometry-reset" data-pe-reset-geometry
-          type="button">重置几何</button>
       </aside>
     </div>
     <div class="pe-video-timeline" data-pe-video-timeline hidden>
@@ -403,7 +378,6 @@
       this.titleDragSurface = host.querySelector("[data-pe-title-drag]");
       this.shell = host.querySelector("[data-pe-image-shell]");
       this.cropRail = host.querySelector("[data-pe-crop-rail]");
-      this.geometryRail = host.querySelector("[data-pe-geometry-rail]");
       this.canvas = host.querySelector("[data-pe-canvas]");
       this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
       this.pendingCanvasWidth = 0;
@@ -412,8 +386,6 @@
       this.cropFrame = host.querySelector("[data-pe-crop-frame]");
       this.aspectOrientation = host.querySelector(".pe-aspect-orientation");
       this.cropList = host.querySelector(".pe-crop-controls");
-      this.angleInput = host.querySelector("[data-pe-angle]");
-      this.angleOutput = host.querySelector("[data-pe-angle-output]");
       this.doneButton = host.querySelector("[data-pe-done]");
       this.setVideoCoverButton = host.querySelector(
         "[data-pe-set-video-cover]",
@@ -443,7 +415,6 @@
         )
         .join("");
       this.cropList.innerHTML = cropRows;
-      this.activeMode = "crop";
       this.portraitRatio = false;
       this.open = false;
       this.dragging = null;
@@ -501,65 +472,12 @@
       this.resetCropButton.addEventListener("click", () => {
         this.mutate(() => {
           const g = this.recipe.geometry;
-          if (this.activeMode === "geometry") {
-            g.quarterTurns = 0;
-            g.mirrorX = false;
-            g.angle = 0;
-            g.perspectiveH = 0;
-            g.perspectiveV = 0;
-          } else {
-            g.crop = { x: 0, y: 0, w: 1, h: 1 };
-            g.aspect = "free";
-          }
+          g.crop = { x: 0, y: 0, w: 1, h: 1 };
+          g.aspect = "free";
         });
         this.resetEditorZoom();
-        this.syncMode();
+        this.syncCropUi();
         this.layout();
-      });
-      this.el.querySelectorAll("[data-pe-mode]").forEach((button) => {
-        button.addEventListener("click", () => {
-          const mode =
-            button.dataset.peMode === "geometry" ? "geometry" : "crop";
-          if (mode === this.activeMode) return;
-          this.activeMode = mode;
-          this.resetEditorZoom();
-          this.syncMode();
-          this.layout();
-        });
-      });
-      this.el.querySelectorAll("[data-pe-rotate]").forEach((button) => {
-        button.addEventListener("click", () => {
-          this.rotateQuarterTurn(Number(button.dataset.peRotate) || 0);
-        });
-      });
-      this.el
-        .querySelector("[data-pe-mirror]")
-        .addEventListener("click", () => {
-          this.toggleMirror();
-        });
-      this.el
-        .querySelector("[data-pe-reset-geometry]")
-        .addEventListener("click", () => {
-          this.resetGeometryTransforms();
-        });
-      this.angleInput.addEventListener("pointerdown", () => {
-        this.gestureStart = clone(this.recipe);
-      });
-      this.angleInput.addEventListener("input", () => {
-        if (!this.gestureStart) this.gestureStart = clone(this.recipe);
-        this.recipe.geometry.angle = clamp(
-          Number(this.angleInput.value),
-          -45,
-          45,
-          0,
-        );
-        this.syncGeometryPanel();
-        this.syncHeader();
-        this.layout();
-      });
-      this.angleInput.addEventListener("change", () => {
-        this.recordGesture();
-        this.syncHeader();
       });
       this.setVideoCoverButton.addEventListener("click", (event) => {
         event.preventDefault();
@@ -709,7 +627,6 @@
       this.initial = clone(this.recipe);
       this.history = [];
       this.redoStack = [];
-      this.activeMode = "crop";
       this.portraitRatio = false;
       this.resetEditorZoom();
       this.onExit = onExit || null;
@@ -736,7 +653,7 @@
       this.item.editRevision = this.revision;
       this.item.videoPosterRevision =
         Number(payload.videoPoster?.revision) || 0;
-      this.syncMode();
+      this.syncCropUi();
       this.syncHeader();
       this.syncRatioButtons();
       await this.loadSource();
@@ -1114,38 +1031,33 @@
         !this.exitClipRect
       )
         return;
-      const cropMode = this.activeMode === "crop";
-      const startElement = cropMode ? this.cropFrame : this.canvas;
+      const startElement = this.cropFrame;
       const start = startElement.getBoundingClientRect();
       if (start.width < 2 || start.height < 2) return;
       let source = "";
       let sourceWidth = this.canvas.width;
       let sourceHeight = this.canvas.height;
       try {
-        if (cropMode) {
-          const crop = this.recipe.geometry.crop;
-          sourceWidth = Math.max(2, Math.round(this.canvas.width * crop.w));
-          sourceHeight = Math.max(2, Math.round(this.canvas.height * crop.h));
-          const cropped = document.createElement("canvas");
-          cropped.width = sourceWidth;
-          cropped.height = sourceHeight;
-          cropped
-            .getContext("2d")
-            .drawImage(
-              this.canvas,
-              this.canvas.width * crop.x,
-              this.canvas.height * crop.y,
-              this.canvas.width * crop.w,
-              this.canvas.height * crop.h,
-              0,
-              0,
-              sourceWidth,
-              sourceHeight,
-            );
-          source = cropped.toDataURL("image/png");
-        } else {
-          source = this.canvas.toDataURL("image/png");
-        }
+        const crop = this.recipe.geometry.crop;
+        sourceWidth = Math.max(2, Math.round(this.canvas.width * crop.w));
+        sourceHeight = Math.max(2, Math.round(this.canvas.height * crop.h));
+        const cropped = document.createElement("canvas");
+        cropped.width = sourceWidth;
+        cropped.height = sourceHeight;
+        cropped
+          .getContext("2d")
+          .drawImage(
+            this.canvas,
+            this.canvas.width * crop.x,
+            this.canvas.height * crop.y,
+            this.canvas.width * crop.w,
+            this.canvas.height * crop.h,
+            0,
+            0,
+            sourceWidth,
+            sourceHeight,
+          );
+        source = cropped.toDataURL("image/png");
       } catch {
         return;
       }
@@ -1331,7 +1243,6 @@
       });
       this.syncHeader();
       this.syncControlSelection();
-      this.syncGeometryPanel();
       this.layout();
     }
 
@@ -1420,11 +1331,7 @@
         this.doneButton.disabled = true;
         this.doneButton.classList.remove("is-revert");
       }
-      const resetDirty =
-        this.activeMode === "geometry"
-          ? hasTransformGeometry(this.recipe.geometry)
-          : hasCropGeometry(this.recipe);
-      this.resetCropButton.disabled = !resetDirty;
+      this.resetCropButton.disabled = !hasCropGeometry(this.recipe);
       this.resetCropButton.hidden = false;
       this.syncVideoCoverControls();
       this.syncUndoButtons();
@@ -1437,78 +1344,13 @@
         this.redoStack.length === 0;
     }
 
-    rotateQuarterTurn(delta) {
-      if (!delta) return;
-      this.mutate(() => {
-        const geometry = this.recipe.geometry;
-        geometry.quarterTurns = normalizedQuarterTurns(
-          geometry.quarterTurns - delta,
-        );
-      });
-      this.resetEditorZoom();
-      this.layout();
-    }
-
-    toggleMirror() {
-      this.mutate(() => {
-        const geometry = this.recipe.geometry;
-        geometry.mirrorX = !geometry.mirrorX;
-      });
-      this.resetEditorZoom();
-      this.layout();
-    }
-
-    resetGeometryTransforms() {
-      this.mutate(() => {
-        const geometry = this.recipe.geometry;
-        geometry.quarterTurns = 0;
-        geometry.mirrorX = false;
-        geometry.angle = 0;
-        geometry.perspectiveH = 0;
-        geometry.perspectiveV = 0;
-      });
-      this.resetEditorZoom();
-      this.layout();
-    }
-
-    syncGeometryPanel() {
-      const geometry = this.recipe.geometry;
-      const mirror = this.el.querySelector("[data-pe-mirror]");
-      mirror.classList.toggle("is-active", Boolean(geometry.mirrorX));
-      mirror.setAttribute("aria-pressed", String(Boolean(geometry.mirrorX)));
-      const angle = clamp(geometry.angle, -45, 45, 0);
-      this.angleInput.value = String(angle);
-      this.angleOutput.textContent = `${Number(
-        angle.toFixed(angle % 1 ? 1 : 0),
-      )}°`;
-      this.angleInput.setAttribute("aria-valuetext", `${angle} 度`);
-      this.el
-        .querySelectorAll("[data-pe-rotate]")
-        .forEach((button) =>
-          button.classList.toggle(
-            "is-active",
-            Number(geometry.quarterTurns) % 4 !== 0,
-          ),
-        );
-    }
-
-    syncMode({ deferRender = false } = {}) {
-      const cropMode = this.activeMode !== "geometry";
-      this.el.classList.toggle("is-crop-mode", cropMode);
-      this.el.classList.toggle("is-geometry-mode", !cropMode);
-      this.cropRail.hidden = !cropMode;
-      this.cropOverlay.hidden = !cropMode;
-      this.geometryRail.hidden = cropMode;
-      this.el.querySelectorAll("[data-pe-mode]").forEach((button) => {
-        button.setAttribute(
-          "aria-selected",
-          String(button.dataset.peMode === (cropMode ? "crop" : "geometry")),
-        );
-      });
+    syncCropUi({ deferRender = false } = {}) {
+      this.el.classList.add("is-crop-mode");
+      this.cropRail.hidden = false;
+      this.cropOverlay.hidden = false;
       this.syncHeader();
       this.syncControlSelection();
       this.syncCropPanel();
-      this.syncGeometryPanel();
       if (!deferRender) this.scheduleRender();
     }
 
@@ -1545,7 +1387,6 @@
       this.redoStack.length = 0;
       this.syncHeader();
       this.syncCropPanel();
-      this.syncGeometryPanel();
       this.layout();
     }
 
@@ -1556,7 +1397,6 @@
       this.resetEditorZoom();
       this.syncHeader();
       this.syncCropPanel();
-      this.syncGeometryPanel();
       this.layout();
     }
 
@@ -1567,7 +1407,6 @@
       this.resetEditorZoom();
       this.syncHeader();
       this.syncCropPanel();
-      this.syncGeometryPanel();
       this.layout();
     }
 
@@ -1913,9 +1752,7 @@
       const editorRect = this.el.getBoundingClientRect();
       const horizontalInset = 18;
       const bottomInset = 74;
-      const activeRail =
-        this.activeMode === "geometry" ? this.geometryRail : this.cropRail;
-      const toolbarHeight = activeRail.offsetHeight || 52;
+      const toolbarHeight = this.cropRail.offsetHeight || 52;
       const stageTopGlobal = workspaceRect.top + toolbarHeight + 10;
       const stageBottomGlobal = workspaceRect.bottom - bottomInset;
       const headerHeight = Math.max(0, workspaceRect.top - editorRect.top);
@@ -1980,8 +1817,8 @@
       this.shell.style.left = `${Math.round((stageRect.width - shellWidth) / 2)}px`;
       this.shell.style.top = `${Math.round((stageRect.height - shellHeight) / 2)}px`;
       this.applyEditorZoom();
-      this.cropOverlay.hidden = this.activeMode !== "crop";
-      if (this.activeMode === "crop") this.layoutCropOverlay();
+      this.cropOverlay.hidden = false;
+      this.layoutCropOverlay();
       this.syncRatioButtons();
       if (!deferRender) this.render();
     }
@@ -2173,7 +2010,6 @@
         (event) => {
           if (
             !this.open ||
-            this.activeMode !== "crop" ||
             !(event.target instanceof Element) ||
             !event.target.closest("[data-pe-image-shell]")
           )
@@ -2191,8 +2027,7 @@
       );
 
       this.canvas.addEventListener("pointerdown", (event) => {
-        if (!this.open || this.activeMode !== "crop" || event.button !== 0)
-          return;
+        if (!this.open || event.button !== 0) return;
         event.preventDefault();
         if (this.wheelGestureTimer) {
           clearTimeout(this.wheelGestureTimer);
@@ -2244,7 +2079,6 @@
     }
 
     layoutCropOverlay() {
-      if (this.activeMode !== "crop") return;
       const crop = this.cropViewport;
       const width = this.canvas.clientWidth;
       const height = this.canvas.clientHeight;

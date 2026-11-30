@@ -1,4 +1,8 @@
 /* 设置弹窗：沿用预览稿的双栏结构和分组卡片，实际状态仍由 app.js 保存。 */
+:where(:focus, :focus-visible) {
+  outline: none !important;
+}
+
 .ux-settings-layer {
   position: fixed;
   z-index: 90;
