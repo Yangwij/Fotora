@@ -155,7 +155,8 @@ test("切换图库前先解码首屏微型预览，第一帧直接接回真实�
 test("大量 L0 可按页合成图集，单张预览继续作为回退", () => {
   assert.match(app, /const GALLERY_ATLAS_PAGE_SIZE = 64;/);
   assert.match(app, /const GALLERY_ATLAS_COLUMNS = 8;/);
-  assert.match(app, /const GALLERY_ATLAS_FORMAT_VERSION = 2;/);
+  assert.match(app, /const GALLERY_ATLAS_CELL_SIZE = 48;/);
+  assert.match(app, /const GALLERY_ATLAS_FORMAT_VERSION = 3;/);
   assert.match(app, /&format=\$\{GALLERY_ATLAS_FORMAT_VERSION\}/);
   assert.match(app, /class="gallery-thumb-atlas"/);
   assert.match(app, /data-gallery-low-res-src="\$\{lowResThumb\}"/);
@@ -172,13 +173,13 @@ test("大量 L0 可按页合成图集，单张预览继续作为回退", () => {
   assert.match(app, /GALLERY_LOW_RES_FALLBACK_SPAN = 120/);
   assert.match(
     app,
-    /galleryAtlasPages\.get\(page\)\?\.status === "loaded"/,
+    /galleryAtlasPages\.get\(galleryAtlasPageCacheKey\(key, page\)\)\?\.status ===/,
     "已常驻的图集页不能每轮 render 又排队一遍",
   );
 
   const atlasKey = app.slice(
     app.indexOf("function galleryAtlasKeyFor("),
-    app.indexOf("function resetGalleryAtlasPages("),
+    app.indexOf("function clearGalleryAtlasWarmQueue("),
   );
   assert.match(atlasKey, /renderedContentView\?\.baseKey/);
   assert.match(atlasKey, /items === state\.items/);
@@ -213,8 +214,46 @@ test("后台图集让出带宽，失败页可重试且不会永久钉死", () =>
   );
   assert.match(
     loader,
-    /galleryAtlasPages\.delete\(page\);[\s\S]*?existing\?\.image\?\.removeAttribute\("src"\)/,
+    /galleryAtlasPages\.delete\(cacheKey\);[\s\S]*?existing\?\.image\?\.removeAttribute\("src"\)/,
   );
+});
+
+test("后台图集按当前方向和远近排队，滚动期间仍然继续加载", () => {
+  const wanted = app.slice(
+    app.indexOf("function galleryAtlasWarmWanted("),
+    app.indexOf("function scheduleGalleryAtlasWarm("),
+  );
+  assert.doesNotMatch(wanted, /gallery-is-scrolling/);
+
+  const order = app.slice(
+    app.indexOf("function galleryAtlasWarmPageOrder("),
+    app.indexOf("function queueGalleryAtlasWarm("),
+  );
+  assert.match(order, /GALLERY_ATLAS_WARM_AHEAD_PAGES/);
+  assert.match(order, /GALLERY_ATLAS_WARM_BEHIND_PAGES/);
+  assert.match(order, /galleryScrollTrailDirection/);
+  assert.ok(
+    order.indexOf("for (let page = firstPage; page <= lastPage") <
+      order.indexOf("const direction ="),
+    "当前可见页必须最先排队",
+  );
+  assert.match(
+    app,
+    /queueGalleryAtlasWarm\(state\.items, \{ retarget: true \}\)/,
+  );
+});
+
+test("图集内存缓存按视图分键，切相簿不把旧页全部作废", () => {
+  const loader = app.slice(
+    app.indexOf("function loadGalleryAtlasPage("),
+    app.indexOf("function activateGalleryLowResFallback("),
+  );
+  assert.match(
+    loader,
+    /const cacheKey = galleryAtlasPageCacheKey\(key, page\);/,
+  );
+  assert.doesNotMatch(loader, /resetGalleryAtlasPages\(\)/);
+  assert.match(app, /function clearGalleryAtlasWarmQueue\(\)/);
 });
 
 test("新格子的图集尚未返回时立刻铺单张 L0，不把首个画面留给空白", () => {

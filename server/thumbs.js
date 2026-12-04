@@ -26,10 +26,10 @@ const PREVIEW_DIR = lib.PREVIEW_DIR;
 const EDIT_DIR = lib.EDIT_DIR;
 const SIZES = [48, 128, 200, 400, 600, 800, 1600];
 const ATLAS_THUMB_SIZE = 48;
-const ATLAS_CELL_SIZE = 64;
+const ATLAS_CELL_SIZE = 48;
 const ATLAS_COLUMNS = 8;
 const ATLAS_CONCURRENCY = 6;
-const ATLAS_FORMAT_VERSION = 2;
+const ATLAS_FORMAT_VERSION = 3;
 const inflight = new Map();
 const posterInflight = new Map();
 const atlasInflight = new Map();
@@ -80,17 +80,37 @@ const FFMPEG = [
 
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
-    require("node:child_process").execFile(
+    const { signal, ...execOptions } = opts;
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener?.("abort", abort);
+      resolve(value);
+    };
+    const child = require("node:child_process").execFile(
       cmd,
       args,
       {
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,
         encoding: "buffer",
-        ...opts,
+        ...execOptions,
       },
-      (err, stdout) => resolve(err && !stdout ? null : stdout),
+      (err, stdout) => finish(err && !stdout ? null : stdout),
     );
+    const abort = () => {
+      try {
+        child.kill();
+      } catch {}
+      finish(null);
+    };
+    signal?.addEventListener?.("abort", abort, { once: true });
+    if (signal?.aborted) abort();
   });
 }
 
@@ -391,7 +411,7 @@ async function videoOpeningPoster(item) {
 /** 借 Windows 自带的解码器转一张 JPEG：HEIC、TIFF 这些 sharp 读不了的格式靠它 */
 async function windowsJpeg(
   item,
-  { maxEdge = 2560, quality = 88, suffix = "" } = {},
+  { maxEdge = 2560, quality = 88, suffix = "", signal = null } = {},
 ) {
   const out = path.join(PREVIEW_DIR, `${item.id}${suffix}.jpg`);
   if (exists(out)) return out;
@@ -424,21 +444,28 @@ async function windowsJpeg(
     "  $fs.Close()",
     "} catch { exit 1 }",
   ].join("\n");
-  await run("powershell.exe", ["-NoProfile", "-STA", "-Command", script]);
+  await run("powershell.exe", ["-NoProfile", "-STA", "-Command", script], {
+    signal,
+  });
   if (!exists(tmp)) return null;
   await fsp.rename(tmp, out);
   return out;
 }
 
-async function windowsPreview(item) {
-  return windowsJpeg(item, { maxEdge: 2560, quality: 88 });
+async function windowsPreview(item, options = {}) {
+  return windowsJpeg(item, {
+    maxEdge: 2560,
+    quality: 88,
+    signal: options.signal || null,
+  });
 }
 
-async function windowsFullPreview(item) {
+async function windowsFullPreview(item, options = {}) {
   return windowsJpeg(item, {
     maxEdge: 0,
     quality: 96,
     suffix: "-full",
+    signal: options.signal || null,
   });
 }
 
@@ -846,11 +873,11 @@ async function generatePlainThumb(item, px, fit, outPath, job) {
     attempts.push(() => videoPoster(item));
   } else if (lib.isRaw(item.path)) {
     attempts.push(() => extractEmbeddedPreview(item));
-    attempts.push(() => windowsPreview(item));
+    attempts.push(() => windowsPreview(item, { signal: job?.signal }));
   } else {
     attempts.push(async () => item.path);
     attempts.push(() => extractEmbeddedPreview(item));
-    attempts.push(() => windowsPreview(item));
+    attempts.push(() => windowsPreview(item, { signal: job?.signal }));
   }
   for (const attempt of attempts) {
     /* 这一批预热已经作废（用户滚走了 / 连接断了），剩下的尝试不必再做。 */
@@ -920,8 +947,10 @@ async function ensureThumbAtlas(
     cellSize = ATLAS_CELL_SIZE,
     columns = ATLAS_COLUMNS,
     lane = "interactive",
+    signal = null,
   } = {},
 ) {
+  if (signal?.aborted) return null;
   const cell = Math.max(48, Math.min(96, Number(cellSize) || ATLAS_CELL_SIZE));
   const cols = Math.max(1, Math.min(12, Number(columns) || ATLAS_COLUMNS));
   const maxItems = Math.min(64, cols * cols);
@@ -954,7 +983,16 @@ async function ensureThumbAtlas(
   const dir = path.join(THUMB_DIR, "atlas");
   const outPath = path.join(dir, `${signature}.webp`);
   const manifestPath = path.join(dir, `${signature}.json`);
-  if (exists(outPath) && exists(manifestPath)) return outPath;
+  if (exists(outPath) && exists(manifestPath)) {
+    /* mtime 作为图集 LRU 的访问时间。缓存命中时轻触一次，批量清理时就不会
+       优先删掉最近仍在浏览的页面。 */
+    const touched = new Date();
+    void Promise.all([
+      fsp.utimes(outPath, touched, touched).catch(() => {}),
+      fsp.utimes(manifestPath, touched, touched).catch(() => {}),
+    ]);
+    return outPath;
+  }
   const existing = atlasInflight.get(signature);
   if (existing) return existing;
 
@@ -979,11 +1017,14 @@ async function ensureThumbAtlas(
       { length: Math.min(ATLAS_CONCURRENCY, items.length) },
       async () => {
         while (next < items.length) {
+          if (signal?.aborted) return;
           const index = next++;
           const item = items[index];
           const file = await ensureThumb(item, ATLAS_THUMB_SIZE, "inside", {
             lane,
+            signal,
           });
+          if (signal?.aborted) return;
           if (!file) {
             missing += 1;
             continue;
@@ -1007,6 +1048,7 @@ async function ensureThumbAtlas(
       },
     );
     await Promise.all(workers);
+    if (signal?.aborted) return null;
     /* 一张图集会把整页标记为“已有预览”。只要有一格没生成，
        就不能返回带透明洞的半成品，否则这一格会遮住逐张 L0 回退。 */
     if (missing) return null;
@@ -1058,6 +1100,65 @@ async function ensureThumbAtlas(
   } finally {
     if (atlasInflight.get(signature) === job) atlasInflight.delete(signature);
   }
+}
+
+/**
+ * 图集按内容签名落盘。照片编辑、相册顺序变化会自然产生新页，旧页不能无限
+ * 留着。这里按最近访问时间做有界清理，只删成对文件，避免留下半个页。
+ */
+async function pruneThumbAtlasCache({
+  maxFiles = 768,
+  maxBytes = 256 * 1024 * 1024,
+} = {}) {
+  const dir = path.join(THUMB_DIR, "atlas");
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return { removedFiles: 0, remainingFiles: 0, remainingBytes: 0 };
+  }
+  const groups = new Map();
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const match = /^([a-f0-9]{24})\.(webp|json)$/i.exec(entry.name);
+    if (!match) continue;
+    const signature = match[1].toLowerCase();
+    if (!groups.has(signature)) {
+      groups.set(signature, { signature, files: [], bytes: 0, mtimeMs: 0 });
+    }
+    const group = groups.get(signature);
+    const fullPath = path.join(dir, entry.name);
+    let stat;
+    try {
+      stat = await fsp.stat(fullPath);
+    } catch {
+      continue;
+    }
+    group.files.push({ path: fullPath, bytes: stat.size });
+    group.bytes += stat.size;
+    group.mtimeMs = Math.max(group.mtimeMs, Number(stat.mtimeMs) || 0);
+  }
+
+  const ordered = [...groups.values()].sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let remainingFiles = ordered.reduce(
+    (sum, group) => sum + group.files.length,
+    0,
+  );
+  let remainingBytes = ordered.reduce((sum, group) => sum + group.bytes, 0);
+  let removedFiles = 0;
+  for (const group of ordered) {
+    if (remainingFiles <= maxFiles && remainingBytes <= maxBytes) break;
+    if (atlasInflight.has(group.signature)) continue;
+    for (const file of group.files) {
+      try {
+        await fsp.rm(file.path, { force: true });
+        remainingFiles -= 1;
+        remainingBytes = Math.max(0, remainingBytes - file.bytes);
+        removedFiles += 1;
+      } catch {}
+    }
+  }
+  return { removedFiles, remainingFiles, remainingBytes };
 }
 
 async function ensurePhotoWallThumb(item, size, crop = null) {
@@ -1297,6 +1398,7 @@ async function viewableFile(item) {
 module.exports = {
   ensureThumb,
   ensureThumbAtlas,
+  pruneThumbAtlasCache,
   thumbScheduler,
   isThumbJobCancelled,
   ensurePhotoWallThumb,

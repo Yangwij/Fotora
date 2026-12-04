@@ -261,7 +261,7 @@ test("飞回的照片只在内容区里露脸：目标出界或交接完成后�
      大图开场那一下仍允许压到内容区上沿。 */
   assert.match(
     block,
-    /if \(!flight\.clipped && !targetOut && elapsed < VIEWER_RETURN_CLIP_AFTER_MS\)/,
+    /if \(\s*!flight\.clipped &&\s*!targetOut &&\s*!titlebarCovered &&\s*elapsed < VIEWER_RETURN_CLIP_AFTER_MS/,
   );
   assert.match(block, /flight\.clipped = true;/);
   /* 四边都从内容区往回量；整张都在区内时不挂 clip-path。 */
@@ -280,7 +280,10 @@ test("飞回的照片只在内容区里露脸：目标出界或交接完成后�
   );
   /* 主循环和淡出 linger 两个分支都要裁：定义 + 两处调用。 */
   assert.equal(block.match(/applyViewerReturnClip\(/g)?.length ?? 0, 3);
-  assert.match(block, /done: false,\s*notified: false,\s*clipped: false,/);
+  assert.match(
+    block,
+    /done: false,\s*notified: false,\s*clipped: false,\s*titlebarBounds: viewerTitlebarOverlayBounds\(\),/,
+  );
 });
 
 test("点开照片的进场也守同一条规矩：裁切边从内容区滑到查看器边框", () => {
@@ -294,7 +297,7 @@ test("点开照片的进场也守同一条规矩：裁切边从内容区滑到�
   assert.match(block, /const VIEWER_OPEN_CLIP_HANDOFF_MS = 200;/);
   assert.match(
     block,
-    /function viewerOpenClipInset\(painted, elapsed\) \{[\s\S]*?const v = viewer\.getBoundingClientRect\(\);/,
+    /function viewerOpenClipInset\(\s*painted,\s*elapsed,\s*titlebarMaskHeight = 0,\s*titlebarProgress = 0,\s*\) \{[\s\S]*?const v = viewer\.getBoundingClientRect\(\);/,
   );
   /* 内容区不在或没尺寸时只守查看器边框，不能拿零矩形去裁。 */
   assert.match(block, /const c = \$\("#content"\)\?\.getBoundingClientRect\(\);/);
@@ -312,13 +315,14 @@ test("点开照片的进场也守同一条规矩：裁切边从内容区滑到�
   assert.equal(app.match(/applyViewerOpenClip\(/g)?.length ?? 0, 5);
   assert.equal(
     app.match(
-      /const painted = clone\.getBoundingClientRect\(\);\s*applyViewerOpenClip\(clone, painted, performance\.now\(\) - started\);\s*const settled = morphRectMatches\(painted, goal\);/g,
+      /const painted = clone\.getBoundingClientRect\(\);\s*const morphProgress = viewerMorphProgress\(\s*startRect,\s*painted,\s*goal,\s*performance\.now\(\) - started,\s*\);\s*applyViewerOpenClip\(\s*clone,\s*painted,\s*performance\.now\(\) - started,\s*titlebarCoverHeight,\s*morphProgress,\s*\);\s*const settled = morphRectMatches\(painted, goal\);/g,
     )?.length ?? 0,
     2,
   );
   assert.equal(
-    app.match(/applyViewerOpenClip\(clone, clone\.getBoundingClientRect\(\), 0\);/g)
-      ?.length ?? 0,
+    app.match(
+      /applyViewerOpenClip\(\s*clone,\s*clone\.getBoundingClientRect\(\),\s*0,\s*titlebarCoverHeight,\s*0,\s*\);/g,
+    )?.length ?? 0,
     2,
   );
   /* 落位交接前把裁切摘掉，画面交给舞台里本来就被查看器裁着的原图 / 视频。 */

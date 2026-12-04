@@ -66,6 +66,27 @@ test("服务启动、照片墙合并接口和本地请求保护", async (t) => {
   });
 
   const address = `http://127.0.0.1:${running.port}`;
+  const warmResponse = await fetch(`${address}/api/thumbs/atlas/warm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rootId: root.id }),
+  });
+  assert.equal(warmResponse.status, 200);
+  const warmPayload = await warmResponse.json();
+  assert.ok(warmPayload.job);
+  assert.ok(warmPayload.job.totalPages >= 1);
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const status = await (
+      await fetch(`${address}/api/thumbs/atlas/warm?rootId=${root.id}`)
+    ).json();
+    if (["complete", "partial"].includes(status.job?.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const warmStatus = await (
+    await fetch(`${address}/api/thumbs/atlas/warm?rootId=${root.id}`)
+  ).json();
+  assert.equal(warmStatus.job.status, "complete");
+
   const response = await fetch(`${address}/api/walls/albums`);
   assert.equal(response.status, 200);
   const walls = await response.json();
@@ -109,9 +130,7 @@ test("服务启动、照片墙合并接口和本地请求保护", async (t) => {
   const removePayload = await removeResponse.json();
   assert.equal(removePayload.result.removed, 1);
   assert.equal(lib.getItems(targetAlbum.id).length, 0);
-  assert.ok(
-    lib.getLibraryItems(root.id).some((entry) => entry.id === item.id),
-  );
+  assert.ok(lib.getLibraryItems(root.id).some((entry) => entry.id === item.id));
 
   assert.equal(
     await requestStatus(running.port, "/api/state", {

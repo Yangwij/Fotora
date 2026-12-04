@@ -12,6 +12,7 @@ const { execFile } = require("node:child_process");
 const lib = require("./library");
 const thumbs = require("./thumbs");
 const edits = require("./edits");
+const { createAtlasWarmManager } = require("./atlas-warm");
 
 const PORT = Number(process.env.PORT || 4599);
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
@@ -20,6 +21,22 @@ const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
 const THUMB_PREFETCH_MAX_IDS = 96;
 const WEB_DIR = path.join(__dirname, "..", "web");
 const WINDOW_CONTROL_SCRIPT = path.join(__dirname, "window-control.ps1");
+const atlasWarm = createAtlasWarmManager({
+  renderPage: async (ids, { signal }) => {
+    const file = await thumbs.ensureThumbAtlas(ids, {
+      cellSize: 48,
+      columns: 8,
+      lane: "background",
+      signal,
+    });
+    if (!file) throw new Error("图集页里有暂时无法生成预览的项目");
+    return file;
+  },
+  onComplete: (job) => {
+    if (!["complete", "partial"].includes(job.status)) return;
+    void thumbs.pruneThumbAtlasCache().catch(() => {});
+  },
+});
 const compatibilityVideoJobs = new Map();
 let compatibilityVideoQueue = Promise.resolve();
 /* 已加入数据库、但尚未完成首次快照提交的根目录。它们可以在后台扫描，
@@ -68,6 +85,31 @@ function activeRootId() {
   return activeRoot()?.id ?? null;
 }
 
+/**
+ * 服务端以自己的生命周期预热全库低清图集。窗口隐藏只影响浏览器侧解码，
+ * 不会让缩略图生成停摆；已经落盘的页在下次启动时仍然直接命中。
+ */
+function scheduleRootAtlasWarm(rootId) {
+  const id = Number(rootId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  if (unpublishedRootIds.has(id) || Number(activeRootId()) !== id) return null;
+  if (lib.getScanState(id)?.running) return null;
+  const root = lib.listRoots().find((entry) => Number(entry.id) === id);
+  if (!root) return null;
+  const items = lib.getLibraryItems(id);
+  if (!items.length) return null;
+  try {
+    return atlasWarm.start({
+      scope: `root:${id}`,
+      token: `${getRootRevision(id)}:${Number(root.snapshot_at) || 0}:${items.length}`,
+      ids: items.map((item) => Number(item.id)),
+    });
+  } catch (err) {
+    console.error("[图集预热启动失败]", err?.message || String(err));
+    return null;
+  }
+}
+
 /* 列表类接口的根目录作用域。0 是一个永远不会匹配真实根目录的安全值，
    用于首个图库尚未提交时返回空集合，而不是意外查询全部根目录。 */
 const browsableRootId = () => activeRootId() ?? 0;
@@ -80,6 +122,7 @@ function setActiveRoot(rootId) {
   unpublishedRootIds.delete(root.id);
   lib.setMeta("active_root_id", String(root.id));
   syncRootWatchers(root);
+  scheduleRootAtlasWarm(root.id);
   return root;
 }
 
@@ -92,7 +135,9 @@ function rootIsAvailable(root) {
 }
 
 function bumpActiveRootRevision() {
-  bumpRootRevision(activeRootId());
+  const rootId = activeRootId();
+  bumpRootRevision(rootId);
+  scheduleRootAtlasWarm(rootId);
 }
 /* 首次运行由索引指纹生成，之后把封面版本存进库：
    库没变时重启软件也沿用同一个封面 URL，浏览器可以直接命中上次的缓存。 */
@@ -148,6 +193,7 @@ async function scanAndBump(rootId, options = {}) {
   if (changed) {
     bumpRootRevision(rootId);
     nextCoverEpoch();
+    scheduleRootAtlasWarm(rootId);
   }
   return { ...result, changed };
 }
@@ -174,6 +220,7 @@ function startDeferredMetadata(rootId) {
         console.error("[后台整理拍摄信息失败]", err?.message || String(err));
       }
     }
+    scheduleRootAtlasWarm(id);
   })();
   metadataJobs.set(id, job);
   const clearJob = () => {
@@ -2060,6 +2107,25 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (
+    pathname === "/api/thumbs/atlas/warm" &&
+    (req.method === "GET" || req.method === "POST")
+  ) {
+    const body = req.method === "POST" ? await readBody(req) : {};
+    const rootId = Number(body.rootId ?? activeRootId());
+    if (!Number.isInteger(rootId) || rootId <= 0) {
+      return fail(res, "没有可预热的图库", 404);
+    }
+    if (rootId !== Number(activeRootId())) {
+      return fail(res, "只能预热当前图库", 409);
+    }
+    const job =
+      req.method === "POST"
+        ? scheduleRootAtlasWarm(rootId)
+        : atlasWarm.get(`root:${rootId}`);
+    return json(res, { ok: true, job });
+  }
+
   if (parts[1] === "photo-wall" && parts[2] === "thumb" && parts[3]) {
     const item = lib.getItem(Number(parts[3]));
     if (!item || item.kind !== "photo") return fail(res, "照片不存在", 404);
@@ -2253,6 +2319,7 @@ function start({ port = PORT, open = false } = {}) {
       const currentRoot = activeRoot();
       if (currentRoot) {
         watchRoot(currentRoot);
+        scheduleRootAtlasWarm(currentRoot.id);
         if (lib.countPendingMetadata(currentRoot.id) > 0) {
           startDeferredMetadata(currentRoot.id);
         } else {
@@ -2282,9 +2349,11 @@ function stop() {
   for (const rootId of new Set([...scanJobs.keys(), ...metadataJobs.keys()])) {
     lib.requestScanCancel(rootId);
   }
+  atlasWarm.stopAll();
   const backgroundFinished = Promise.allSettled([
     ...scanJobs.values(),
     ...metadataJobs.values(),
+    atlasWarm.waitForIdle(),
   ]);
   const closeServer = () => {
     if (!server.listening) return Promise.resolve();

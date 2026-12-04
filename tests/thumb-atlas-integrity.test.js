@@ -108,6 +108,10 @@ test("图集完整才落盘，并保留重复照片的槽位", async (t) => {
   lib.dropItemCaches([validItem.id], { invalidateAtlas: false });
   assert.ok(await fsp.stat(regenerated), "封面刷新不应连带重建图集");
 
+  const pruned = await thumbs.pruneThumbAtlasCache({ maxFiles: 2 });
+  assert.ok(pruned.removedFiles >= 2);
+  assert.ok(pruned.remainingFiles <= 2);
+
   t.after(async () => {
     lib.closeDatabase();
     await fsp.rm(dataRoot, { recursive: true, force: true });

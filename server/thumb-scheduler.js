@@ -143,7 +143,10 @@ function createThumbScheduler(options = {}) {
     if (entry.lane === "background") runningBackgroundUnits += entry.weight;
     let result;
     try {
-      result = entry.task({ cancelled: () => entry.cancelled === true });
+      result = entry.task({
+        cancelled: () => entry.cancelled === true,
+        signal: entry.taskSignal,
+      });
     } catch (err) {
       result = Promise.reject(err);
     }
@@ -215,6 +218,7 @@ function createThumbScheduler(options = {}) {
         job.signal && typeof job.signal.addEventListener === "function"
           ? job.signal
           : null,
+      taskSignal: job.signal || null,
       onAbort: null,
       task: job.task,
       running: false,

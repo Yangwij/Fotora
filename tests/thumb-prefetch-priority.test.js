@@ -574,81 +574,39 @@ test("前端一批的数量不超过服务端一次能收的上限", () => {
     batch <= cap,
     `一批 ${batch} 张超过服务端上限 ${cap} 张，多出来的会被丢掉`,
   );
-  const libraryBatch = Number(
-    /const LIBRARY_STANDARD_WARM_BATCH = (\d+);/.exec(appSource)?.[1],
-  );
-  assert.ok(Number.isInteger(libraryBatch) && libraryBatch > 0);
-  assert.ok(
-    libraryBatch <= cap,
-    `全库预热一批 ${libraryBatch} 张超过服务端上限 ${cap} 张`,
-  );
 });
 
-test("导入后按全库顺序补标准细节图，但每批仍走后台优先级", () => {
-  assert.match(
-    appSource,
-    /const LIBRARY_STANDARD_THUMB_SIZE = GALLERY_GRID_DETAIL_SIZE;/,
-  );
-  assert.match(appSource, /const LIBRARY_STANDARD_WARM_BATCH = 48;/);
-  assert.match(
-    appSource,
-    /LIBRARY_STANDARD_WARM_STORAGE_KEY =\s*"fotora-library-standard-thumb-warm-v3"/,
-  );
+test("全库交给服务端预热低清图集，前端不再批量生成 400px", () => {
   const section = appSource.slice(
-    appSource.indexOf("function libraryStandardWarmItems()"),
+    appSource.indexOf("function libraryAtlasWarmItems()"),
     appSource.indexOf("/* ---------------------- 提前解码"),
   );
   assert.match(
     section,
     /state\.activeId !== "library"[\s\S]*?state\.albumItems\.length[\s\S]*?state\.albumItemsRaw/,
   );
-  assert.match(
-    section,
-    /items\.map\(\(item\) => \(\{[\s\S]*?thumbPrefetchKeyOf\(item, LIBRARY_STANDARD_THUMB_SIZE\)/,
-  );
-  assert.match(
-    section,
-    /api\("\/api\/thumbs\/prefetch"[\s\S]*?size: LIBRARY_STANDARD_THUMB_SIZE[\s\S]*?fit: "inside"/,
-  );
-  assert.match(section, /libraryStandardWarmMarkedDone\(signature\)/);
-  assert.match(
-    section,
-    /markLibraryStandardWarmDone\(libraryStandardWarmSignature\)/,
-  );
-  assert.doesNotMatch(
-    section,
-    /rememberThumbPrefetchWarmed\(batch\.map/,
-    "全库预热只负责落盘，不能抢掉可见区后续的提前解码",
-  );
+  assert.match(section, /api\("\/api\/thumbs\/atlas\/warm"[\s\S]*?rootId/);
+  assert.doesNotMatch(section, /LIBRARY_STANDARD_THUMB_SIZE/);
+  assert.doesNotMatch(section, /api\("\/api\/thumbs\/prefetch"/);
 
   /* render 是导入完成、切换图库和回到普通图库的共同落点。 */
   assert.match(
     appSource,
-    /armThumbPrefetch\(\);\s*queueThumbLowResWarm\(\);\s*ensureLibraryStandardThumbWarm\(\);/,
+    /armThumbPrefetch\(\);\s*queueThumbLowResWarm\(\);\s*ensureLibraryAtlasWarm\(\);/,
   );
   assert.match(
     appSource,
-    /armThumbPrefetch\(\{ force: true \}\);[\s\S]*?ensureLibraryStandardThumbWarm\(\);[\s\S]*?scheduleThumbLowResWarm\(0\);/,
+    /armThumbPrefetch\(\{ force: true \}\);[\s\S]*?ensureLibraryAtlasWarm\(\);[\s\S]*?scheduleThumbLowResWarm\(0\);/,
   );
 });
 
-test("全库标准图预热让路给查看器和可见区，但切回图库会继续", () => {
-  const ready = appSource.slice(
-    appSource.indexOf("function libraryStandardWarmReady()"),
-    appSource.indexOf("function scheduleLibraryStandardThumbWarm("),
+test("切到后台不取消服务端预热，切回来会重新通知", () => {
+  const visibility = appSource.slice(
+    appSource.indexOf('document.addEventListener("visibilitychange"'),
+    appSource.indexOf("function galleryQualitySrc("),
   );
-  assert.match(ready, /!state\.busy/);
-  assert.match(ready, /!rootImportRunning\(\)/);
-  assert.match(ready, /\$\("#viewer"\)\?\.hidden/);
-  assert.match(ready, /!galleryAtlasWarmActive/);
-  assert.match(ready, /!galleryAtlasWarmQueue\.length/);
-  assert.match(ready, /gallery-is-scrolling/);
-
-  const tick = appSource.slice(
-    appSource.indexOf("async function runLibraryStandardThumbWarmTick()"),
-    appSource.indexOf("function ensureLibraryStandardThumbWarm("),
-  );
-  assert.match(tick, /LIBRARY_STANDARD_WARM_IDLE_MS/);
-  assert.match(tick, /libraryStandardWarmCursor = startCursor/);
-  assert.match(tick, /signature !== libraryStandardWarmSignature/);
+  assert.match(visibility, /if \(document\.hidden\)/);
+  assert.doesNotMatch(visibility, /stopLibraryAtlasWarm/);
+  assert.match(visibility, /ensureLibraryAtlasWarm\(\)/);
+  assert.match(visibility, /queueGalleryAtlasWarm\(\)/);
 });

@@ -2663,12 +2663,14 @@ const GALLERY_BLANK_IMAGE =
 const GALLERY_LOW_RES_THUMB_SIZE = 48;
 const GALLERY_ATLAS_PAGE_SIZE = 64;
 const GALLERY_ATLAS_COLUMNS = 8;
-const GALLERY_ATLAS_CELL_SIZE = 64;
-const GALLERY_ATLAS_FORMAT_VERSION = 2;
+const GALLERY_ATLAS_CELL_SIZE = 48;
+const GALLERY_ATLAS_FORMAT_VERSION = 3;
 const GALLERY_ATLAS_TIMEOUT_MS = 1800;
 const GALLERY_ATLAS_WARM_DELAY_MS = 60;
 const GALLERY_ATLAS_WARM_IDLE_MS = 1000;
 const GALLERY_ATLAS_WARM_CONCURRENCY = 4;
+const GALLERY_ATLAS_WARM_AHEAD_PAGES = 3;
+const GALLERY_ATLAS_WARM_BEHIND_PAGES = 2;
 const GALLERY_LOW_RES_FALLBACK_SPAN = 120;
 const GALLERY_ZOOM_MAX = 5;
 const GALLERY_LEVEL_SCALE = Object.freeze({
@@ -7096,6 +7098,7 @@ async function toggleLibraryTimelineScrollEdge() {
   syncVirtualPhotoGridWindowNow();
   syncLibraryTimelineScrubber();
   queueThumbLowResWarm();
+  queueGalleryAtlasWarm(state.items, { retarget: true });
   armThumbPrefetch({ force: true });
   return true;
 }
@@ -18050,7 +18053,7 @@ function render({
      从当前可见区开始，往下按顺序把缩略图补起来。 */
   armThumbPrefetch();
   queueThumbLowResWarm();
-  ensureLibraryStandardThumbWarm();
+  ensureLibraryAtlasWarm();
   if (
     state.roots.length &&
     !photoWallVisible &&
@@ -25463,9 +25466,8 @@ function resetGalleryImageWindow() {
   galleryImageWindowObserved = new WeakSet();
 }
 
-/* 一页图集解码后约 512×512×4 = 1MB。128 页正好覆盖常见 7,000～8,000 张
-   图库，任意时间轴跳转都能直接拿到真实低清画面，而不是先看到一排骨架。
-   更大图库仍由浏览器长期 HTTP 缓存兜底，页面按 LRU 收口。 */
+/* 48px 单元的图集解码后约 384×384×4 = 576KB。128 页覆盖约 8,000 张，
+    仍控制在约 72MB；页面按跨视图 LRU 收口，切相簿再回来不用重新解码。 */
 const GALLERY_ATLAS_CACHE_LIMIT = 128;
 const galleryAtlasPages = new Map();
 const galleryAtlasWarmQueued = new Set();
@@ -25474,6 +25476,8 @@ let galleryAtlasViewKey = "";
 let galleryAtlasWarmViewKey = "";
 let galleryAtlasWarmTimer = 0;
 let galleryAtlasWarmActive = 0;
+
+const galleryAtlasPageCacheKey = (viewKey, page) => `${viewKey}\0${page}`;
 
 function galleryAtlasKeyFor(items = state.items) {
   if (!items.length) return "";
@@ -25494,12 +25498,7 @@ function galleryAtlasKeyFor(items = state.items) {
   ].join(":");
 }
 
-function resetGalleryAtlasPages() {
-  for (const entry of galleryAtlasPages.values()) {
-    entry.image?.removeAttribute("src");
-  }
-  galleryAtlasPages.clear();
-  galleryAtlasViewKey = "";
+function clearGalleryAtlasWarmQueue() {
   galleryAtlasWarmViewKey = "";
   galleryAtlasWarmQueue.length = 0;
   galleryAtlasWarmQueued.clear();
@@ -25553,7 +25552,9 @@ function applyGalleryAtlasTile(tile) {
   if (!tile) return false;
   const layer = tile.querySelector(".crop > .gallery-thumb-atlas");
   const page = Number(layer?.dataset.galleryAtlasPage);
-  const entry = galleryAtlasPages.get(page);
+  const entry = galleryAtlasPages.get(
+    galleryAtlasPageCacheKey(galleryAtlasKeyFor(), page),
+  );
   if (entry?.status !== "loaded") return false;
   if (!layer) return false;
   layer.style.backgroundImage = `url(${JSON.stringify(entry.url)})`;
@@ -25568,12 +25569,12 @@ function loadGalleryAtlasPage(
 ) {
   const key = galleryAtlasKeyFor(items);
   if (key !== galleryAtlasViewKey) {
-    resetGalleryAtlasPages();
     galleryAtlasViewKey = key;
   }
-  const existing = galleryAtlasPages.get(page);
+  const cacheKey = galleryAtlasPageCacheKey(key, page);
+  const existing = galleryAtlasPages.get(cacheKey);
   if (existing && existing.status !== "error") return existing.promise;
-  galleryAtlasPages.delete(page);
+  galleryAtlasPages.delete(cacheKey);
   existing?.image?.removeAttribute("src");
   const url = galleryAtlasPageUrl(page, items, { background });
   if (!url) return Promise.resolve(false);
@@ -25597,20 +25598,21 @@ function loadGalleryAtlasPage(
       image.onerror = null;
       if (key !== galleryAtlasViewKey) {
         entry.status = "stale";
+        galleryAtlasPages.delete(cacheKey);
         image.removeAttribute("src");
         resolve(false);
         return;
       }
       entry.status = ready ? "loaded" : "error";
       if (ready) {
-        galleryAtlasPages.delete(page);
-        galleryAtlasPages.set(page, entry);
+        galleryAtlasPages.delete(cacheKey);
+        galleryAtlasPages.set(cacheKey, entry);
         trimGalleryAtlasPages();
         applyGalleryAtlasPage(page, entry);
       } else {
         /* 失败页不留在缓存里。下次格子重建或视野回来时会重新请求，
            避免一次超时让这一整页永久退化成单张 L0。 */
-        galleryAtlasPages.delete(page);
+        galleryAtlasPages.delete(cacheKey);
         image.removeAttribute("src");
       }
       resolve(ready);
@@ -25623,7 +25625,7 @@ function loadGalleryAtlasPage(
     );
     image.src = url;
   });
-  galleryAtlasPages.set(page, entry);
+  galleryAtlasPages.set(cacheKey, entry);
   return entry.promise;
 }
 
@@ -25681,8 +25683,7 @@ function galleryAtlasWarmWanted() {
     $("#viewer")?.hidden &&
     !state.busy &&
     !rootImportRunning() &&
-    !galleryZoomBusy &&
-    !document.documentElement.classList.contains("gallery-is-scrolling"),
+    !galleryZoomBusy,
   );
 }
 
@@ -25727,20 +25728,90 @@ function pumpGalleryAtlasWarm() {
   }
 }
 
-function queueGalleryAtlasWarm(items = state.items) {
+function galleryAtlasWarmPageOrder(pageCount, range) {
+  const pages = [];
+  const seen = new Set();
+  const enqueue = (page) => {
+    if (
+      !Number.isInteger(page) ||
+      page < 0 ||
+      page >= pageCount ||
+      seen.has(page)
+    ) {
+      return;
+    }
+    seen.add(page);
+    pages.push(page);
+  };
+  if (!range) {
+    for (let page = 0; page < pageCount; page += 1) enqueue(page);
+    return pages;
+  }
+
+  const firstPage = Math.floor(range.first / GALLERY_ATLAS_PAGE_SIZE);
+  const lastPage = Math.floor(range.last / GALLERY_ATLAS_PAGE_SIZE);
+  for (let page = firstPage; page <= lastPage; page += 1) enqueue(page);
+
+  /* 后台任务也按用户当前方向排队。否则从 2023 年恢复窗口后，当前页虽然
+     最先加载，接下来却会从 2026 年开始补，继续往下滚仍然遇到空白。 */
+  const direction = galleryScrollTrailDirection >= 0 ? 1 : -1;
+  const forwardEdge = direction > 0 ? lastPage : firstPage;
+  const backwardEdge = direction > 0 ? firstPage : lastPage;
+  for (let step = 1; step <= GALLERY_ATLAS_WARM_AHEAD_PAGES; step += 1) {
+    enqueue(forwardEdge + direction * step);
+  }
+  for (let step = 1; step <= GALLERY_ATLAS_WARM_BEHIND_PAGES; step += 1) {
+    enqueue(backwardEdge - direction * step);
+  }
+
+  if (direction > 0) {
+    for (
+      let page = lastPage + GALLERY_ATLAS_WARM_AHEAD_PAGES + 1;
+      page < pageCount;
+      page += 1
+    ) {
+      enqueue(page);
+    }
+    for (
+      let page = firstPage - GALLERY_ATLAS_WARM_BEHIND_PAGES - 1;
+      page >= 0;
+      page -= 1
+    ) {
+      enqueue(page);
+    }
+  } else {
+    for (
+      let page = firstPage - GALLERY_ATLAS_WARM_AHEAD_PAGES - 1;
+      page >= 0;
+      page -= 1
+    ) {
+      enqueue(page);
+    }
+    for (
+      let page = lastPage + GALLERY_ATLAS_WARM_BEHIND_PAGES + 1;
+      page < pageCount;
+      page += 1
+    ) {
+      enqueue(page);
+    }
+  }
+  return pages;
+}
+
+function queueGalleryAtlasWarm(items = state.items, { retarget = false } = {}) {
   const key = galleryAtlasKeyFor(items);
   if (!key) return;
-  if (key !== galleryAtlasWarmViewKey) {
+  if (key !== galleryAtlasWarmViewKey || retarget) {
+    clearGalleryAtlasWarmQueue();
     galleryAtlasWarmViewKey = key;
-    galleryAtlasWarmQueue.length = 0;
-    galleryAtlasWarmQueued.clear();
   }
   const enqueue = (page) => {
     if (
       !Number.isInteger(page) ||
       page < 0 ||
       galleryAtlasWarmQueued.has(page) ||
-      galleryAtlasPages.get(page)?.status === "loaded"
+      galleryAtlasPages.get(galleryAtlasPageCacheKey(key, page))?.status ===
+        "loaded"
     ) {
       return;
     }
@@ -25748,13 +25819,8 @@ function queueGalleryAtlasWarm(items = state.items) {
     galleryAtlasWarmQueue.push(page);
   };
   const range = galleryViewportIndexRange();
-  if (range) {
-    const firstPage = Math.floor(range.first / GALLERY_ATLAS_PAGE_SIZE);
-    const lastPage = Math.floor(range.last / GALLERY_ATLAS_PAGE_SIZE);
-    for (let page = firstPage; page <= lastPage; page += 1) enqueue(page);
-  }
   const pageCount = Math.ceil(items.length / GALLERY_ATLAS_PAGE_SIZE);
-  for (let page = 0; page < pageCount; page += 1) enqueue(page);
+  for (const page of galleryAtlasWarmPageOrder(pageCount, range)) enqueue(page);
   if (galleryAtlasWarmQueue.length) scheduleGalleryAtlasWarm(0);
 }
 
@@ -26292,211 +26358,51 @@ function rememberThumbPrefetchWarmed(keys) {
   }
 }
 
-/* ------------------- 导入后全库标准网格图预热 ------------------- */
-/* 标准档是用户最常停留的 400px 细节图。可见区、滚动方向和查看器仍走上面
-   那条交互优先队列；这里再用更慢的后台节奏把整个当前图库的细节图补齐。
-   服务端同一任务只生成一次，且后台任务会被任何可见区请求提升到前台，
-   所以全库补齐不会让用户正在看的那一屏排队等候。 */
-const LIBRARY_STANDARD_THUMB_SIZE = GALLERY_GRID_DETAIL_SIZE;
-const LIBRARY_STANDARD_WARM_BATCH = 48;
-const LIBRARY_STANDARD_WARM_TICK_MS = 320;
-const LIBRARY_STANDARD_WARM_IDLE_MS = 1200;
-const LIBRARY_STANDARD_WARM_TIMEOUT_MS = 60000;
-const LIBRARY_STANDARD_WARM_STORAGE_KEY =
-  "fotora-library-standard-thumb-warm-v3";
+/* ------------------- 全库低清图集服务端预热 ------------------- */
+/* 浏览器隐藏后不再承担整库生成任务；这里只把当前图库交给本地服务，由服务端
+   在后台按页补齐。400px 细节图仍只围绕当前视野生成，避免为了“不闪灰”而
+   让整个图库长期解码位图。 */
+const LIBRARY_ATLAS_WARM_RETRY_MS = 5000;
+let libraryAtlasWarmSignature = "";
+let libraryAtlasWarmGeneration = 0;
+let libraryAtlasWarmRetryTimer = 0;
 
-let libraryStandardWarmPlan = [];
-let libraryStandardWarmCursor = 0;
-let libraryStandardWarmSignature = "";
-let libraryStandardWarmTimer = 0;
-let libraryStandardWarmInFlight = null;
-let libraryStandardWarmGeneration = 0;
-
-function libraryStandardWarmItems() {
+function libraryAtlasWarmItems() {
   if (state.activeId !== "library") return [];
   return state.albumItems.length ? state.albumItems : state.albumItemsRaw;
 }
 
-function libraryStandardWarmSignatureFor(items) {
-  if (!items.length) return "";
-  return [
+function ensureLibraryAtlasWarm({ force = false } = {}) {
+  if (state.activeId !== "library") return false;
+  const rootId = Number(state.activeRootId);
+  const items = libraryAtlasWarmItems();
+  if (!Number.isInteger(rootId) || !items.length) return false;
+  const signature = [
     activeRootCacheKey(),
+    rootId,
     String(lastRev ?? ""),
     items.length,
     items[0]?.id ?? "",
     items[items.length - 1]?.id ?? "",
+    GALLERY_ATLAS_CELL_SIZE,
+    GALLERY_ATLAS_COLUMNS,
   ].join(":");
-}
-
-function libraryStandardWarmMarkedDone(signature) {
-  if (!signature) return false;
-  try {
-    return (
-      localStorage.getItem(
-        `${LIBRARY_STANDARD_WARM_STORAGE_KEY}:${activeRootCacheKey()}`,
-      ) === signature
-    );
-  } catch {
-    return false;
-  }
-}
-
-function markLibraryStandardWarmDone(signature = libraryStandardWarmSignature) {
-  if (!signature) return;
-  try {
-    localStorage.setItem(
-      `${LIBRARY_STANDARD_WARM_STORAGE_KEY}:${activeRootCacheKey()}`,
-      signature,
-    );
-  } catch {}
-}
-
-function stopLibraryStandardThumbWarm({ clearPlan = true } = {}) {
-  clearTimeout(libraryStandardWarmTimer);
-  libraryStandardWarmTimer = 0;
-  libraryStandardWarmGeneration += 1;
-  const flight = libraryStandardWarmInFlight;
-  if (flight) {
-    libraryStandardWarmCursor = flight.startCursor;
-    flight.controller.abort();
-  }
-  libraryStandardWarmInFlight = null;
-  if (clearPlan) {
-    libraryStandardWarmPlan = [];
-    libraryStandardWarmCursor = 0;
-    libraryStandardWarmSignature = "";
-  }
-}
-
-function libraryStandardWarmReady() {
-  return Boolean(
-    !document.hidden &&
-    state.activeId === "library" &&
-    state.items.length &&
-    !state.busy &&
-    !rootImportRunning() &&
-    !galleryZoomBusy &&
-    !state.select &&
-    !state.edit &&
-    $("#viewer")?.hidden &&
-    !galleryAtlasWarmActive &&
-    !galleryAtlasWarmQueue.length &&
-    !document.documentElement.classList.contains("gallery-is-scrolling"),
-  );
-}
-
-function scheduleLibraryStandardThumbWarm(
-  delay = LIBRARY_STANDARD_WARM_TICK_MS,
-) {
-  if (libraryStandardWarmTimer || libraryStandardWarmInFlight) return;
-  libraryStandardWarmTimer = window.setTimeout(() => {
-    libraryStandardWarmTimer = 0;
-    void runLibraryStandardThumbWarmTick();
-  }, delay);
-}
-
-function nextLibraryStandardWarmBatch() {
-  const batch = [];
-  while (
-    libraryStandardWarmCursor < libraryStandardWarmPlan.length &&
-    batch.length < LIBRARY_STANDARD_WARM_BATCH
-  ) {
-    const entry = libraryStandardWarmPlan[libraryStandardWarmCursor];
-    libraryStandardWarmCursor += 1;
-    if (!entry || thumbPrefetchWarmed.has(entry.key)) continue;
-    batch.push(entry);
-  }
-  return batch;
-}
-
-async function runLibraryStandardThumbWarmTick() {
-  if (!libraryStandardWarmPlan.length) return;
-  if (!libraryStandardWarmReady()) {
-    scheduleLibraryStandardThumbWarm(LIBRARY_STANDARD_WARM_IDLE_MS);
-    return;
-  }
-  const startCursor = libraryStandardWarmCursor;
-  const batch = nextLibraryStandardWarmBatch();
-  if (!batch.length) {
-    markLibraryStandardWarmDone(libraryStandardWarmSignature);
-    libraryStandardWarmPlan = [];
-    libraryStandardWarmCursor = 0;
-    return;
-  }
-  const signature = libraryStandardWarmSignature;
-  const generation = libraryStandardWarmGeneration;
-  const controller = new AbortController();
-  const flight = { controller, signature, generation, startCursor };
-  libraryStandardWarmInFlight = flight;
-  const timeout = window.setTimeout(
-    () => controller.abort(),
-    LIBRARY_STANDARD_WARM_TIMEOUT_MS,
-  );
-  let failed = false;
-  try {
-    await api("/api/thumbs/prefetch", {
-      method: "POST",
-      body: JSON.stringify({
-        ids: batch.map((entry) => entry.id),
-        size: LIBRARY_STANDARD_THUMB_SIZE,
-        fit: "inside",
-      }),
-      signal: controller.signal,
-    });
-  } catch {
-    failed = true;
-  } finally {
-    window.clearTimeout(timeout);
-    if (libraryStandardWarmInFlight === flight) {
-      libraryStandardWarmInFlight = null;
-    }
-  }
-  if (
-    generation !== libraryStandardWarmGeneration ||
-    signature !== libraryStandardWarmSignature
-  ) {
-    return;
-  }
-  if (failed) {
-    libraryStandardWarmCursor = startCursor;
-    scheduleLibraryStandardThumbWarm(LIBRARY_STANDARD_WARM_IDLE_MS);
-    return;
-  }
-  if (libraryStandardWarmPlan.length) {
-    scheduleLibraryStandardThumbWarm(LIBRARY_STANDARD_WARM_TICK_MS);
-  }
-}
-
-function ensureLibraryStandardThumbWarm({ force = false } = {}) {
-  if (state.activeId !== "library") return false;
-  const items = libraryStandardWarmItems();
-  if (!items.length) {
-    stopLibraryStandardThumbWarm();
-    return false;
-  }
-  const signature = libraryStandardWarmSignatureFor(items);
-  if (!force && libraryStandardWarmMarkedDone(signature)) {
-    libraryStandardWarmSignature = signature;
-    libraryStandardWarmPlan = [];
-    libraryStandardWarmCursor = 0;
-    return true;
-  }
-  if (force || signature !== libraryStandardWarmSignature) {
-    stopLibraryStandardThumbWarm();
-    libraryStandardWarmSignature = signature;
-    libraryStandardWarmPlan = items.map((item) => ({
-      id: Number(item.id),
-      key: thumbPrefetchKeyOf(item, LIBRARY_STANDARD_THUMB_SIZE),
-    }));
-    libraryStandardWarmCursor = 0;
-  }
-  if (
-    libraryStandardWarmCursor < libraryStandardWarmPlan.length &&
-    !libraryStandardWarmTimer &&
-    !libraryStandardWarmInFlight
-  ) {
-    scheduleLibraryStandardThumbWarm(0);
-  }
+  if (!force && signature === libraryAtlasWarmSignature) return true;
+  libraryAtlasWarmSignature = signature;
+  const generation = ++libraryAtlasWarmGeneration;
+  void api("/api/thumbs/atlas/warm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rootId }),
+  }).catch(() => {
+    if (generation !== libraryAtlasWarmGeneration) return;
+    libraryAtlasWarmSignature = "";
+    if (libraryAtlasWarmRetryTimer) return;
+    libraryAtlasWarmRetryTimer = window.setTimeout(() => {
+      libraryAtlasWarmRetryTimer = 0;
+      ensureLibraryAtlasWarm({ force: true });
+    }, LIBRARY_ATLAS_WARM_RETRY_MS);
+  });
   return true;
 }
 
@@ -26830,7 +26736,7 @@ function queueThumbLowResWarm(items = state.items) {
     thumbLowResWarmViewKey = viewKey;
     thumbLowResWarmQueue.length = 0;
     thumbLowResWarmQueued.clear();
-    resetGalleryAtlasPages();
+    clearGalleryAtlasWarmQueue();
   }
   const range = galleryViewportIndexRange();
   const enqueue = (item) => {
@@ -27067,7 +26973,6 @@ document.addEventListener("visibilitychange", () => {
     thumbPrefetchTimer = 0;
     cancelThumbPrefetchBatch();
     stopThumbDecodeAhead();
-    stopLibraryStandardThumbWarm({ clearPlan: false });
     if (galleryAtlasWarmTimer) window.clearTimeout(galleryAtlasWarmTimer);
     galleryAtlasWarmTimer = 0;
     /* 没人看的时候把离屏解码池收到四分之一，内存先还给系统；
@@ -27078,7 +26983,7 @@ document.addEventListener("visibilitychange", () => {
   armThumbPrefetch({ force: true });
   queueThumbLowResWarm();
   queueGalleryAtlasWarm();
-  ensureLibraryStandardThumbWarm();
+  ensureLibraryAtlasWarm();
   scheduleThumbLowResWarm(0);
   scheduleGalleryAtlasWarm(0);
 });
@@ -37175,6 +37080,11 @@ function openViewer(index, options = {}) {
   const startRect = tileMorphRect(tile);
   const flightRect =
     !reducedMotion && startRect && startRect.width > 0 ? startRect : null;
+  const titlebarBounds = flightRect ? viewerTitlebarOverlayBounds() : null;
+  const titlebarCoverHeight = viewerTitlebarOverlapHeight(
+    startRect,
+    titlebarBounds,
+  );
   const thumbImg = tile?.querySelector("img");
   const thumbSrc =
     thumbImg?.currentSrc || thumbImg?.src || itemThumbUrl(item, 600, "inside");
@@ -37231,7 +37141,13 @@ function openViewer(index, options = {}) {
     void clone.offsetWidth;
     /* 首帧就要守规矩：过渡层一挂上先按内容区裁好，不给滚出内容区的
        格子留一帧骑上工具栏 / 标题栏的空档。 */
-    applyViewerOpenClip(clone, clone.getBoundingClientRect(), 0);
+    applyViewerOpenClip(
+      clone,
+      clone.getBoundingClientRect(),
+      0,
+      titlebarCoverHeight,
+      0,
+    );
     placeMorphClone(clone, targetRect);
     clone.style.borderRadius = "0px";
     /* CSS 过渡和 setTimeout 是两个独立的时钟：过渡实际会在样式提交后的下一帧
@@ -37283,7 +37199,19 @@ function openViewer(index, options = {}) {
         }
       }
       const painted = clone.getBoundingClientRect();
-      applyViewerOpenClip(clone, painted, performance.now() - started);
+      const morphProgress = viewerMorphProgress(
+        startRect,
+        painted,
+        goal,
+        performance.now() - started,
+      );
+      applyViewerOpenClip(
+        clone,
+        painted,
+        performance.now() - started,
+        titlebarCoverHeight,
+        morphProgress,
+      );
       const settled = morphRectMatches(painted, goal);
       stableFrames = settled ? stableFrames + 1 : 0;
       if (
@@ -38635,6 +38563,11 @@ function startVideoFlight(item, tile, startRect, thumbSrc) {
   if (!video) return;
 
   const targetRect = viewerPhotoTargetRect(item, tile);
+  const titlebarBounds = viewerTitlebarOverlayBounds();
+  const titlebarCoverHeight = viewerTitlebarOverlapHeight(
+    startRect,
+    titlebarBounds,
+  );
   stage.classList.add("is-morphing");
   video.classList.add("is-video-waiting");
 
@@ -38654,7 +38587,13 @@ function startVideoFlight(item, tile, startRect, thumbSrc) {
   viewer.appendChild(clone);
   void clone.offsetWidth;
   /* 与照片进场同一条规矩：封面层挂上就先裁好，再启动放大。 */
-  applyViewerOpenClip(clone, clone.getBoundingClientRect(), 0);
+  applyViewerOpenClip(
+    clone,
+    clone.getBoundingClientRect(),
+    0,
+    titlebarCoverHeight,
+    0,
+  );
   /* 先让「还在缩略图原位」的这一帧真正画出来，下一帧再启动放大。
      否则首帧偶尔会已经落在半路上，看起来像从卡片直接跳到了大图。 */
   requestAnimationFrame(() => {
@@ -38726,7 +38665,19 @@ function startVideoFlight(item, tile, startRect, thumbSrc) {
       }
     }
     const painted = clone.getBoundingClientRect();
-    applyViewerOpenClip(clone, painted, performance.now() - started);
+    const morphProgress = viewerMorphProgress(
+      startRect,
+      painted,
+      goal,
+      performance.now() - started,
+    );
+    applyViewerOpenClip(
+      clone,
+      painted,
+      performance.now() - started,
+      titlebarCoverHeight,
+      morphProgress,
+    );
     const settled = morphRectMatches(painted, goal);
     stableFrames = settled ? stableFrames + 1 : 0;
     const elapsed = performance.now() - started;
@@ -39132,6 +39083,71 @@ function applyViewerReturnOffset(flight, rect, { resize = true } = {}) {
   layer.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
 }
 
+/* 磨砂 / 透明标题栏都浮在照片网格上。先取实际可见标题栏范围，
+   再由源格子或返回目标格子决定这一张照片是否需要从标题栏下面经过。 */
+function viewerTitlebarOverlayBounds() {
+  const root = document.documentElement;
+  if (
+    !root.classList.contains("transparent-titlebar") &&
+    !root.classList.contains("blur-titlebar")
+  )
+    return null;
+  const toolbar = document.querySelector(".main > .toolbar");
+  if (!toolbar) return null;
+  const style = getComputedStyle(toolbar);
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    Number(style.opacity) <= 0.01
+  )
+    return null;
+  const bar = toolbar.getBoundingClientRect();
+  if (bar.width <= 1 || bar.height <= 1) return null;
+  return { top: bar.top, right: bar.right, bottom: bar.bottom, left: bar.left };
+}
+
+function viewerRectIntersectsTitlebar(rect, bounds) {
+  if (!rect || !bounds) return false;
+  const right = Number(rect.left) + Number(rect.width);
+  const bottom = Number(rect.top) + Number(rect.height);
+  return (
+    right > bounds.left + 0.5 &&
+    rect.left < bounds.right - 0.5 &&
+    bottom > bounds.top + 0.5 &&
+    rect.top < bounds.bottom - 0.5
+  );
+}
+
+function viewerTitlebarOverlapHeight(rect, bounds) {
+  if (!viewerRectIntersectsTitlebar(rect, bounds)) return 0;
+  return Math.max(
+    0,
+    Math.min(Number(rect.top) + Number(rect.height), Number(bounds.bottom)) -
+      Math.max(Number(rect.top), Number(bounds.top)),
+  );
+}
+
+const VIEWER_MORPH_PROGRESS_MS = 380;
+
+function viewerMorphProgress(startRect, currentRect, goalRect, elapsed) {
+  if (!startRect || !currentRect || !goalRect) return 0;
+  const axes = [
+    {
+      delta: Number(goalRect.width) - Number(startRect.width),
+      traveled: Number(currentRect.width) - Number(startRect.width),
+    },
+    {
+      delta: Number(goalRect.height) - Number(startRect.height),
+      traveled: Number(currentRect.height) - Number(startRect.height),
+    },
+  ].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const axis = axes.find((candidate) => Math.abs(candidate.delta) >= 0.5);
+  if (!axis) {
+    return Math.min(1, Math.max(0, Number(elapsed) / VIEWER_MORPH_PROGRESS_MS));
+  }
+  return Math.min(1, Math.max(0, axis.traveled / axis.delta));
+}
+
 /* 飞回的照片要和图库格子守同一条规矩：只在内容区里露脸。
    飞行层挂在 body 上、position: fixed，逃出了 .main 的 overflow 裁切，
    目标格子一旦被滚到内容区外，照片就会骑在工具栏 / 标题栏上面，
@@ -39145,18 +39161,34 @@ function viewerReturnClipInset(flight, painted, targetRect, elapsed) {
   const content = $("#content");
   if (!content) return "";
   const box = content.getBoundingClientRect();
+  const titlebarCovered = viewerRectIntersectsTitlebar(
+    targetRect,
+    flight.titlebarBounds,
+  );
+  const titlebarBottom = titlebarCovered ? flight.titlebarBounds.bottom : null;
   const targetOut =
     !targetRect ||
     targetRect.top < box.top - 1 ||
     targetRect.bottom > box.bottom + 1 ||
     targetRect.left < box.left - 1 ||
     targetRect.right > box.right + 1;
-  if (!flight.clipped && !targetOut && elapsed < VIEWER_RETURN_CLIP_AFTER_MS)
+  if (
+    !flight.clipped &&
+    !targetOut &&
+    !titlebarCovered &&
+    elapsed < VIEWER_RETURN_CLIP_AFTER_MS
+  )
     return "";
   flight.clipped = true;
   /* inset 相对元素自身边框盒、并跟随它的 transform 一起变换，
      所以直接用含补偿的实际位置往回量四边即可。 */
-  const top = Math.max(0, box.top - painted.top);
+  const top = Math.max(
+    0,
+    Math.max(
+      box.top,
+      titlebarCovered ? titlebarBottom : Number.NEGATIVE_INFINITY,
+    ) - painted.top,
+  );
   const right = Math.max(0, painted.right - box.right);
   const bottom = Math.max(0, painted.bottom - box.bottom);
   const left = Math.max(0, box.left - painted.left);
@@ -39177,7 +39209,12 @@ function applyViewerReturnClip(flight, painted, targetRect, elapsed) {
    也不会越过窗口控制带；边界是连续移动的，交接不会跳一下。 */
 const VIEWER_OPEN_CLIP_HANDOFF_MS = 200;
 
-function viewerOpenClipInset(painted, elapsed) {
+function viewerOpenClipInset(
+  painted,
+  elapsed,
+  titlebarMaskHeight = 0,
+  titlebarProgress = 0,
+) {
   const viewer = $("#viewer");
   if (!viewer) return "";
   const v = viewer.getBoundingClientRect();
@@ -39195,7 +39232,13 @@ function viewerOpenClipInset(painted, elapsed) {
     box.bottom = c.bottom + (v.bottom - c.bottom) * e;
     box.left = c.left + (v.left - c.left) * e;
   }
-  const top = Math.max(0, box.top - painted.top);
+  let top = Math.max(0, box.top - painted.top);
+  /* 被标题栏遮住的初始高度随照片真实缩放进度减到 0；
+     照片落位时遮罩也恰好消失，不再在结尾跳出一截。 */
+  if (titlebarMaskHeight > 0.5) {
+    const progress = Math.min(1, Math.max(0, titlebarProgress));
+    top = Math.max(top, titlebarMaskHeight * (1 - progress));
+  }
   const right = Math.max(0, painted.right - box.right);
   const bottom = Math.max(0, painted.bottom - box.bottom);
   const left = Math.max(0, box.left - painted.left);
@@ -39203,8 +39246,19 @@ function viewerOpenClipInset(painted, elapsed) {
   return `inset(${top.toFixed(1)}px ${right.toFixed(1)}px ${bottom.toFixed(1)}px ${left.toFixed(1)}px)`;
 }
 
-function applyViewerOpenClip(layer, painted, elapsed) {
-  const clip = viewerOpenClipInset(painted, elapsed);
+function applyViewerOpenClip(
+  layer,
+  painted,
+  elapsed,
+  titlebarMaskHeight = 0,
+  titlebarProgress = 0,
+) {
+  const clip = viewerOpenClipInset(
+    painted,
+    elapsed,
+    titlebarMaskHeight,
+    titlebarProgress,
+  );
   if (layer.style.clipPath !== clip) layer.style.clipPath = clip;
 }
 
@@ -39352,6 +39406,7 @@ function beginViewerReturnFlight({
     done: false,
     notified: false,
     clipped: false,
+    titlebarBounds: viewerTitlebarOverlayBounds(),
   };
   viewerReturnFlight = flight;
   prepare?.(layer, initial);
@@ -43801,6 +43856,7 @@ function handleGalleryContentScroll() {
     scheduleVisibleGalleryImageSweep();
     if (canZoomGallery()) {
       rememberThumbDecodeViewport();
+      queueGalleryAtlasWarm(state.items, { retarget: true });
       if (thumbPrefetchAlive()) {
         retargetThumbPrefetch({ settled: true });
         if (!thumbPrefetchInFlight) scheduleThumbPrefetch(0);
