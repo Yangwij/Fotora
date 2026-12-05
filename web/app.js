@@ -39088,8 +39088,8 @@ function applyViewerReturnOffset(flight, rect, { resize = true } = {}) {
 function viewerTitlebarOverlayBounds() {
   const root = document.documentElement;
   if (
-    !root.classList.contains("transparent-titlebar") &&
-    !root.classList.contains("blur-titlebar")
+    !root.classList.contains("blur-titlebar") ||
+    root.classList.contains("transparent-titlebar")
   )
     return null;
   const toolbar = document.querySelector(".main > .toolbar");
@@ -39161,34 +39161,18 @@ function viewerReturnClipInset(flight, painted, targetRect, elapsed) {
   const content = $("#content");
   if (!content) return "";
   const box = content.getBoundingClientRect();
-  const titlebarCovered = viewerRectIntersectsTitlebar(
-    targetRect,
-    flight.titlebarBounds,
-  );
-  const titlebarBottom = titlebarCovered ? flight.titlebarBounds.bottom : null;
   const targetOut =
     !targetRect ||
     targetRect.top < box.top - 1 ||
     targetRect.bottom > box.bottom + 1 ||
     targetRect.left < box.left - 1 ||
     targetRect.right > box.right + 1;
-  if (
-    !flight.clipped &&
-    !targetOut &&
-    !titlebarCovered &&
-    elapsed < VIEWER_RETURN_CLIP_AFTER_MS
-  )
+  if (!flight.clipped && !targetOut && elapsed < VIEWER_RETURN_CLIP_AFTER_MS)
     return "";
   flight.clipped = true;
   /* inset 相对元素自身边框盒、并跟随它的 transform 一起变换，
      所以直接用含补偿的实际位置往回量四边即可。 */
-  const top = Math.max(
-    0,
-    Math.max(
-      box.top,
-      titlebarCovered ? titlebarBottom : Number.NEGATIVE_INFINITY,
-    ) - painted.top,
-  );
+  const top = Math.max(0, box.top - painted.top);
   const right = Math.max(0, painted.right - box.right);
   const bottom = Math.max(0, painted.bottom - box.bottom);
   const left = Math.max(0, box.left - painted.left);
@@ -39209,12 +39193,7 @@ function applyViewerReturnClip(flight, painted, targetRect, elapsed) {
    也不会越过窗口控制带；边界是连续移动的，交接不会跳一下。 */
 const VIEWER_OPEN_CLIP_HANDOFF_MS = 200;
 
-function viewerOpenClipInset(
-  painted,
-  elapsed,
-  titlebarMaskHeight = 0,
-  titlebarProgress = 0,
-) {
+function viewerOpenClipInset(painted, elapsed) {
   const viewer = $("#viewer");
   if (!viewer) return "";
   const v = viewer.getBoundingClientRect();
@@ -39232,18 +39211,29 @@ function viewerOpenClipInset(
     box.bottom = c.bottom + (v.bottom - c.bottom) * e;
     box.left = c.left + (v.left - c.left) * e;
   }
-  let top = Math.max(0, box.top - painted.top);
-  /* 被标题栏遮住的初始高度随照片真实缩放进度减到 0；
-     照片落位时遮罩也恰好消失，不再在结尾跳出一截。 */
-  if (titlebarMaskHeight > 0.5) {
-    const progress = Math.min(1, Math.max(0, titlebarProgress));
-    top = Math.max(top, titlebarMaskHeight * (1 - progress));
-  }
+  const top = Math.max(0, box.top - painted.top);
   const right = Math.max(0, painted.right - box.right);
   const bottom = Math.max(0, painted.bottom - box.bottom);
   const left = Math.max(0, box.left - painted.left);
   if (top < 0.5 && right < 0.5 && bottom < 0.5 && left < 0.5) return "";
   return `inset(${top.toFixed(1)}px ${right.toFixed(1)}px ${bottom.toFixed(1)}px ${left.toFixed(1)}px)`;
+}
+
+function applyViewerTitlebarFrost(layer, titlebarMaskHeight, titlebarProgress) {
+  let frost = layer.querySelector(".viewer-titlebar-flight-frost");
+  const progress = Math.min(1, Math.max(0, titlebarProgress));
+  const height = Math.max(0, titlebarMaskHeight) * (1 - progress);
+  if (height < 0.5) {
+    frost?.remove();
+    return;
+  }
+  if (!frost) {
+    frost = document.createElement("span");
+    frost.className = "viewer-titlebar-flight-frost";
+    frost.setAttribute("aria-hidden", "true");
+    layer.appendChild(frost);
+  }
+  frost.style.height = `${height.toFixed(1)}px`;
 }
 
 function applyViewerOpenClip(
@@ -39253,12 +39243,8 @@ function applyViewerOpenClip(
   titlebarMaskHeight = 0,
   titlebarProgress = 0,
 ) {
-  const clip = viewerOpenClipInset(
-    painted,
-    elapsed,
-    titlebarMaskHeight,
-    titlebarProgress,
-  );
+  applyViewerTitlebarFrost(layer, titlebarMaskHeight, titlebarProgress);
+  const clip = viewerOpenClipInset(painted, elapsed);
   if (layer.style.clipPath !== clip) layer.style.clipPath = clip;
 }
 
@@ -39406,7 +39392,6 @@ function beginViewerReturnFlight({
     done: false,
     notified: false,
     clipped: false,
-    titlebarBounds: viewerTitlebarOverlayBounds(),
   };
   viewerReturnFlight = flight;
   prepare?.(layer, initial);
@@ -43999,6 +43984,27 @@ function cornerMaterialRect(left, top, right, bottom) {
   };
 }
 
+function extendCornerMaterialZoneToEdge(zone, bounds, edge) {
+  if (!zone || !bounds) return null;
+  if (edge === "left") {
+    return cornerMaterialRect(
+      bounds.left,
+      bounds.top,
+      Math.min(bounds.right, zone.right),
+      bounds.bottom,
+    );
+  }
+  if (edge === "right") {
+    return cornerMaterialRect(
+      Math.max(bounds.left, zone.left),
+      bounds.top,
+      bounds.right,
+      bounds.bottom,
+    );
+  }
+  return zone;
+}
+
 function cornerMaterialUnion(...rects) {
   const valid = rects.filter(
     (rect) => rect && rect.width > 0 && rect.height > 0,
@@ -44164,16 +44170,12 @@ function cornerMaterialHitZones() {
 
   const mainTop = Math.max(0, mainRect.top);
   const mainBottom = Math.min(viewportHeight, mainRect.bottom);
-  const topBounds = cornerMaterialRect(
-    mainLeft,
-    mainTop,
-    mainRight,
-    Math.min(mainBottom, mainTop + 190),
-  );
-  const toolbarLeftBounds = cornerMaterialRect(
+  /* 顶部左右热区覆盖到窗口内侧边缘，并贯穿整个上角高度。
+     相簿栏、按钮外侧和同一上角内的纵向留白都属于靠近范围。 */
+  const toolbarBounds = cornerMaterialRect(
     0,
     mainTop,
-    mainRight,
+    viewportWidth,
     Math.min(mainBottom, mainTop + 190),
   );
   const selectionHeight = selectionBar?.offsetHeight || 44;
@@ -44224,8 +44226,16 @@ function cornerMaterialHitZones() {
   );
 
   return {
-    toolbarLeft: expandCornerMaterialZone(toolbarLeftAnchor, toolbarLeftBounds),
-    toolbarRight: expandCornerMaterialZone(toolbarRightAnchor, topBounds),
+    toolbarLeft: extendCornerMaterialZoneToEdge(
+      expandCornerMaterialZone(toolbarLeftAnchor, toolbarBounds),
+      toolbarBounds,
+      "left",
+    ),
+    toolbarRight: extendCornerMaterialZoneToEdge(
+      expandCornerMaterialZone(toolbarRightAnchor, toolbarBounds),
+      toolbarBounds,
+      "right",
+    ),
     selectionLeft: expandCornerMaterialZone(selectionLeftAnchor, bottomBounds),
     selectionRight: expandCornerMaterialZone(
       selectionRightAnchor,

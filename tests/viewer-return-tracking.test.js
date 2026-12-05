@@ -261,7 +261,7 @@ test("飞回的照片只在内容区里露脸：目标出界或交接完成后�
      大图开场那一下仍允许压到内容区上沿。 */
   assert.match(
     block,
-    /if \(\s*!flight\.clipped &&\s*!targetOut &&\s*!titlebarCovered &&\s*elapsed < VIEWER_RETURN_CLIP_AFTER_MS/,
+    /if \(!flight\.clipped && !targetOut && elapsed < VIEWER_RETURN_CLIP_AFTER_MS\)/,
   );
   assert.match(block, /flight\.clipped = true;/);
   /* 四边都从内容区往回量；整张都在区内时不挂 clip-path。 */
@@ -282,7 +282,7 @@ test("飞回的照片只在内容区里露脸：目标出界或交接完成后�
   assert.equal(block.match(/applyViewerReturnClip\(/g)?.length ?? 0, 3);
   assert.match(
     block,
-    /done: false,\s*notified: false,\s*clipped: false,\s*titlebarBounds: viewerTitlebarOverlayBounds\(\),/,
+    /done: false,\s*notified: false,\s*clipped: false,/,
   );
 });
 
@@ -297,7 +297,7 @@ test("点开照片的进场也守同一条规矩：裁切边从内容区滑到�
   assert.match(block, /const VIEWER_OPEN_CLIP_HANDOFF_MS = 200;/);
   assert.match(
     block,
-    /function viewerOpenClipInset\(\s*painted,\s*elapsed,\s*titlebarMaskHeight = 0,\s*titlebarProgress = 0,\s*\) \{[\s\S]*?const v = viewer\.getBoundingClientRect\(\);/,
+    /function viewerOpenClipInset\(painted, elapsed\) \{[\s\S]*?const v = viewer\.getBoundingClientRect\(\);/,
   );
   /* 内容区不在或没尺寸时只守查看器边框，不能拿零矩形去裁。 */
   assert.match(block, /const c = \$\("#content"\)\?\.getBoundingClientRect\(\);/);

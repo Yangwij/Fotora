@@ -6382,6 +6382,18 @@ html.hide-viewer-frame .viewer-rating-star svg {
   opacity: 0;
   transition: opacity 0.08s linear;
 }
+/* 非透明磨砂标题栏下，飞行照片顶部先覆盖同一层玻璃；
+   这层高度随缩放进度减到 0，原格子从点击瞬间起保持隐藏。 */
+.viewer-titlebar-flight-frost {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
+  width: 100%;
+  pointer-events: none;
+  background: var(--blur-titlebar-surface);
+  -webkit-backdrop-filter: var(--blur-titlebar-backdrop);
+  backdrop-filter: var(--blur-titlebar-backdrop);
+}
 .viewer-zoom-clone.is-back {
   z-index: 55;
   border-radius: 0;
@@ -12610,21 +12622,34 @@ html.transparent-titlebar.selection-right-material-near
   > :is(#trashSelBtn, #trashRestoreSelBtn, #numberingDoneBtn):not([hidden]) {
   /* 靠近状态必须优先于实色、模糊、透明三种标题栏材质。 */
   border-color: transparent !important;
-  background: var(--menu-glass-bg) !important;
+  background: color-mix(
+    in srgb,
+    var(--menu-glass-bg) 84%,
+    var(--accent) 16%
+  ) !important;
   -webkit-backdrop-filter: var(--menu-glass-backdrop) !important;
   backdrop-filter: var(--menu-glass-backdrop) !important;
-  box-shadow: var(--menu-control-glass-shadow) !important;
+  box-shadow:
+    var(--menu-control-glass-shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 52%, transparent) !important;
 }
 /* 相簿栏开关在悬停展开模式下默认是透明描边；靠近左上角时仍要
    跟时间按钮一起变成同一层菜单玻璃。 */
 html.transparent-titlebar.toolbar-left-material-near
   #sidebarRailBtn
   .sidebar-rail-visual {
-  background: var(--menu-glass-bg) !important;
+  background: color-mix(
+    in srgb,
+    var(--menu-glass-bg) 84%,
+    var(--accent) 16%
+  ) !important;
   -webkit-backdrop-filter: var(--menu-glass-backdrop) !important;
   backdrop-filter: var(--menu-glass-backdrop) !important;
-  box-shadow: var(--menu-control-glass-shadow) !important;
+  box-shadow:
+    var(--menu-control-glass-shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 52%, transparent) !important;
 }
+
 .selbar > .selbar-act {
   transition:
     background 0.15s,

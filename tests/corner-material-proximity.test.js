@@ -74,6 +74,46 @@ test("顶栏和选择底栏分别维护左右角的材质状态", () => {
 });
 
 test("热区围绕按钮四周使用相同留距，并在离开后再延迟恢复", () => {
+  const extendSource = functionSource(
+    "cornerMaterialRect",
+    "cornerMaterialUnion",
+  );
+  const extend = new Function(
+    `${extendSource}\nreturn extendCornerMaterialZoneToEdge;`,
+  )();
+  const zone = {
+    left: 100,
+    right: 180,
+    top: 40,
+    bottom: 72,
+    width: 80,
+    height: 32,
+  };
+  const bounds = {
+    left: 0,
+    right: 240,
+    top: 20,
+    bottom: 90,
+    width: 240,
+    height: 70,
+  };
+  assert.deepEqual(extend(zone, bounds, "left"), {
+    left: 0,
+    right: 180,
+    top: 20,
+    bottom: 90,
+    width: 180,
+    height: 70,
+  });
+  assert.deepEqual(extend(zone, bounds, "right"), {
+    left: 100,
+    right: 240,
+    top: 20,
+    bottom: 90,
+    width: 140,
+    height: 70,
+  });
+
   const union = functionSource(
     "cornerMaterialUnion",
     "cornerMaterialLayoutAnchor",
@@ -112,6 +152,10 @@ test("热区围绕按钮四周使用相同留距，并在离开后再延迟恢�
   );
   assert.match(
     zones,
+    /const toolbarBounds = cornerMaterialRect\(\s*0,\s*mainTop,\s*viewportWidth,/,
+  );
+  assert.match(
+    zones,
     /toolbarLeftAnchor = cornerMaterialUnion\(\s*cornerMaterialLayoutAnchor\(/,
   );
   assert.match(zones, /const sidebarRail = \$\("#sidebarRailBtn"\)/);
@@ -122,7 +166,11 @@ test("热区围绕按钮四周使用相同留距，并在离开后再延迟恢�
   );
   assert.match(
     zones,
-    /toolbarLeft: expandCornerMaterialZone\(toolbarLeftAnchor, toolbarLeftBounds\)/,
+    /toolbarLeft: extendCornerMaterialZoneToEdge\(\s*expandCornerMaterialZone\(toolbarLeftAnchor, toolbarBounds\),\s*toolbarBounds,\s*"left"/,
+  );
+  assert.match(
+    zones,
+    /toolbarRight: extendCornerMaterialZoneToEdge\(\s*expandCornerMaterialZone\(toolbarRightAnchor, toolbarBounds\),\s*toolbarBounds,\s*"right"/,
   );
   assert.match(zones, /toolbarRightAnchor = cornerMaterialLayoutAnchor\(/);
   assert.match(zones, /selectionLeftAnchor = cornerMaterialLayoutAnchor\(/);
@@ -185,14 +233,17 @@ test("靠近按钮时使用主菜单的玻璃填充、模糊与同族阴影", ()
     /html\.transparent-titlebar\.selection-right-material-near/,
   );
 
-  assert.match(material, /background:\s*var\(--menu-glass-bg\) !important;/);
+  assert.match(
+    material,
+    /background:\s*color-mix\(\s*in srgb,\s*var\(--menu-glass-bg\) 84%,\s*var\(--accent\) 16%\s*\) !important;/,
+  );
   assert.match(
     material,
     /backdrop-filter:\s*var\(--menu-glass-backdrop\) !important;/,
   );
   assert.match(
     material,
-    /box-shadow:\s*var\(--menu-control-glass-shadow\) !important;/,
+    /box-shadow:\s*var\(--menu-control-glass-shadow\),\s*0 0 0 1px color-mix\([\s\S]*?var\(--accent\) 52%[\s\S]*?\) !important;/,
   );
   assert.match(
     material,
@@ -200,7 +251,7 @@ test("靠近按钮时使用主菜单的玻璃填充、模糊与同族阴影", ()
   );
   assert.match(
     material,
-    /#sidebarRailBtn\s+\.sidebar-rail-visual\s*\{\s*background:\s*var\(--menu-glass-bg\) !important;/,
+    /#sidebarRailBtn\s+\.sidebar-rail-visual\s*\{\s*background:\s*color-mix\(/,
   );
   assert.match(css, /--menu-control-glass-shadow:\s*[\s\S]*?0 6px 18px/);
   assert.doesNotMatch(material, /transition:[^;]*\b(?:width|padding|margin)\b/);
