@@ -197,8 +197,17 @@ test("空状态和移除确认框统一经过英文翻译", () => {
     language,
     /这个文件夹里还没有相簿:\s*"This folder has no albums yet\."/,
   );
-  assert.match(language, /最近删除里没有东西:\s*"Recently Deleted is empty\."/);
+  assert.match(
+    app,
+    /renderEmpty\("删除的项目会显示在这里",\s*"empty-trash"\)/,
+  );
+  assert.match(
+    language,
+    /删除的项目会显示在这里:\s*"Deleted items will appear here\."/,
+  );
   assert.match(language, /此操作不可撤销:\s*"This action cannot be undone\."/);
+  assert.match(language, /移除图库“\(\.\+\)”/);
+  assert.match(language, /Remove Library “\$\{match\[1\]\}”\?/);
   assert.match(language, /移除:\s*"Remove"/);
 });
 

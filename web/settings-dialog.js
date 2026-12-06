@@ -328,6 +328,11 @@
             },
             {
               type: "toggle",
+              key: "showViewerCounter",
+              label: "显示序号计数",
+            },
+            {
+              type: "toggle",
               key: "showViewerFrame",
               label: "显示四边留白",
             },

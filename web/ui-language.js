@@ -257,6 +257,7 @@
     显示编辑按钮: "Show Edit button",
     悬停显示编辑按钮: "Show Edit button on hover",
     显示切换按钮: "Show navigation buttons",
+    显示序号计数: "Show item counter",
     照片预览: "Photo preview",
     预览尺寸: "Preview size",
     紧凑: "Compact",
@@ -328,6 +329,7 @@
     "勾选 / 取消勾选": "Check / Uncheck",
     撤销上一步: "Undo",
     切换照片布局: "Change photo layout",
+    "切换最新 / 最旧排序": "Toggle newest / oldest sort",
     缩放照片网格: "Change grid size",
     "缩放 / 还原": "Zoom / Reset",
     "顺时针 / 逆时针旋转 90°": "Rotate 90° clockwise / counterclockwise",
@@ -394,7 +396,7 @@
     没有视频: "No videos.",
     图库里还没有照片或视频: "This library has no photos or videos yet.",
     收藏里还没有照片或视频: "There are no photos or videos in Favorites.",
-    最近删除里没有东西: "Recently Deleted is empty.",
+    删除的项目会显示在这里: "Deleted items will appear here.",
     这个文件夹还是空的: "This folder is empty.",
     这个相簿还是空的: "This album is empty.",
     照片不存在: "The photo does not exist.",
@@ -1037,9 +1039,9 @@
     if (match) return `${leading}Camera changed to ${match[1]}${trailing}`;
     match = core.match(/^检测到新文件夹「(.+)」$/);
     if (match) return `${leading}New folder detected: “${match[1]}”${trailing}`;
-    match = core.match(/^从 Fotora 中移除“(.+)”？$/);
+    match = core.match(/^移除图库“(.+)”？$/);
     if (match) {
-      return `${leading}Remove “${match[1]}” from Fotora?${trailing}`;
+      return `${leading}Remove Library “${match[1]}”?${trailing}`;
     }
     match = core.match(/^文件夹：(.+)$/);
     if (match) return `${leading}Folder: ${match[1]}${trailing}`;

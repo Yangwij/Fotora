@@ -138,6 +138,7 @@ const BOOLEAN_SETTING_KEYS = new Set([
   "showViewerFrame",
   "viewerFitEnabled",
   "showViewerStepButtons",
+  "showViewerCounter",
   "videoLoopEnabled",
   "autoPlayNextVideoEnabled",
   "mutePreviewVideo",

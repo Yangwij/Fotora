@@ -393,6 +393,7 @@ const AUTO_PLAY_NEXT_VIDEO_KEY = "auto-play-next-video";
 const VIEWER_FRAME_ENABLED_KEY = "viewer-frame-enabled";
 const VIEWER_FIT_ENABLED_KEY = "viewer-fit-enabled";
 const SHOW_VIEWER_STEP_BUTTONS_KEY = "show-viewer-step-buttons";
+const SHOW_VIEWER_COUNTER_KEY = "show-viewer-counter";
 const MUTE_PREVIEW_VIDEO_KEY = "mute-preview-video";
 const MUTE_PREVIEW_LIVE_PHOTO_KEY = "mute-preview-live-photo";
 const AUTO_PLAY_LIVE_PHOTO_KEY = "auto-play-live-photo";
@@ -685,6 +686,15 @@ function readViewerFitEnabled() {
 function readShowViewerStepButtons() {
   try {
     const stored = localStorage.getItem(SHOW_VIEWER_STEP_BUTTONS_KEY);
+    return stored === null ? true : stored === "true";
+  } catch {
+    return true;
+  }
+}
+
+function readShowViewerCounter() {
+  try {
+    const stored = localStorage.getItem(SHOW_VIEWER_COUNTER_KEY);
     return stored === null ? true : stored === "true";
   } catch {
     return true;
@@ -1296,6 +1306,7 @@ if (autoPlayNextVideoEnabled) videoLoopEnabled = false;
 let showViewerFrame = readViewerFrameEnabled();
 let viewerFitEnabled = readViewerFitEnabled();
 let showViewerStepButtons = readShowViewerStepButtons();
+let showViewerCounter = readShowViewerCounter();
 let mutePreviewVideo = readMutePreviewVideo();
 let mutePreviewLivePhoto = readMutePreviewLivePhoto();
 let autoPlayLivePhotoEnabled = readAutoPlayLivePhotoEnabled();
@@ -1313,6 +1324,10 @@ document.documentElement.classList.toggle(
 document.documentElement.classList.toggle(
   "hide-viewer-step-buttons",
   !showViewerStepButtons,
+);
+document.documentElement.classList.toggle(
+  "hide-viewer-counter",
+  !showViewerCounter,
 );
 
 function applyPreviewAudioPreference(video, { live = false } = {}) {
@@ -1388,6 +1403,7 @@ function persistentSettingsSnapshot() {
     showViewerFrame,
     viewerFitEnabled,
     showViewerStepButtons,
+    showViewerCounter,
     mutePreviewVideo,
     mutePreviewLivePhoto,
     autoPlayLivePhotoEnabled,
@@ -1662,6 +1678,16 @@ function applyPersistentSettings(settings) {
         SHOW_VIEWER_STEP_BUTTONS_KEY,
         String(showViewerStepButtons),
       );
+    } catch {}
+  }
+  if (typeof settings.showViewerCounter === "boolean") {
+    showViewerCounter = settings.showViewerCounter;
+    document.documentElement.classList.toggle(
+      "hide-viewer-counter",
+      !showViewerCounter,
+    );
+    try {
+      localStorage.setItem(SHOW_VIEWER_COUNTER_KEY, String(showViewerCounter));
     } catch {}
   }
   if (typeof settings.mutePreviewVideo === "boolean") {
@@ -4727,6 +4753,8 @@ function animateNavGroupOpen(id, seq, moveY = NAV_MOVE_Y, edgeMotion = null) {
 
 let favoritesNavMotion = null; /* 'opening' / 'closing' */
 let favoritesNavDirty = false;
+let libraryPickerMotion = null; /* 'opening' / 'closing' */
+let libraryPickerDirty = false;
 
 function animateFavoritesNavOpen(group) {
   if (!group) return;
@@ -4910,6 +4938,7 @@ function toggleLibraryPicker() {
     row.setAttribute("aria-expanded", String(open));
 
     if (open) {
+      libraryPickerMotion = "opening";
       libraryPickerGroupEl()?.remove();
       row.insertAdjacentHTML(
         "afterend",
@@ -4926,11 +4955,19 @@ function toggleLibraryPicker() {
         seq,
         ALL_ALBUMS_MOVE_Y,
         null,
-        settle,
+        () => {
+          libraryPickerMotion = null;
+          settle();
+          if (libraryPickerDirty) {
+            libraryPickerDirty = false;
+            renderSidebar();
+          }
+        },
       );
       return;
     }
 
+    libraryPickerMotion = "closing";
     if (toggle) {
       toggle.classList.remove("open");
       toggle.setAttribute("aria-expanded", "false");
@@ -4942,7 +4979,12 @@ function toggleLibraryPicker() {
       seq,
       () => {
         libraryPickerGroupEl()?.remove();
+        libraryPickerMotion = null;
         settle();
+        if (libraryPickerDirty) {
+          libraryPickerDirty = false;
+          renderSidebar();
+        }
       },
       ALL_ALBUMS_MOVE_Y,
     );
@@ -5119,6 +5161,12 @@ function syncSidebarRovingFocus() {
 }
 
 function renderSidebar() {
+  /* 图库目录正在展开 / 收起时，期间的状态变化先记账；
+     等当前动画落位后再重画，避免时间分组或相册切换把动画节点替换掉。 */
+  if (libraryPickerGroupEl() && libraryPickerMotion) {
+    libraryPickerDirty = true;
+    return;
+  }
   const existingFavorites = favoritesNavGroupEl();
   const showFavorites = state.favoriteCount > 0;
   /* 收藏正在展开时，退出多选等后续重绘不能替换掉动画中的那一行。 */
@@ -12824,7 +12872,7 @@ function trashAlbumCardHTML(album) {
 /* 「最近删除」：先列整个相簿，再铺照片 / 视频；空的时候给一句提示 */
 function renderTrashView() {
   if (!state.items.length && !state.trashAlbums.length)
-    return renderEmpty("最近删除里没有东西", "empty-trash");
+    return renderEmpty("删除的项目会显示在这里", "empty-trash");
   let html = "";
   if (state.trashAlbums.length) {
     html +=
@@ -18531,6 +18579,10 @@ function updateAlbumItems(mutate, { crossfade = false } = {}) {
     render({ holdReveal: crossfade });
     $("#content").scrollTop = 0;
     if (crossfade) revealRightContent();
+    /* 排序 / 筛选切换会复用内容缓存；缓存里的虚拟网格可能保留旧窗口
+       宽度算出的列数。下一帧按当前宽度重算，避免右侧整列留白。 */
+    photoGridLastWidth = -1;
+    schedulePhotoGridLayout();
     if (crossfade && !state.items.length) {
       startPhotoContentCrossfadeHandoff(contentCrossfade);
     }
@@ -18620,6 +18672,21 @@ function applyAlbumSort(kind) {
     },
     { crossfade: true },
   );
+}
+
+function cycleAlbumTimeSortShortcut() {
+  if (
+    !timelineGroupingViewActive() ||
+    state.libraryTimelineMode !== "all" ||
+    state.photoWall ||
+    state.filmstrip ||
+    state.copyTarget ||
+    !document.querySelector("#content .photo-grid")
+  ) {
+    return false;
+  }
+  applyAlbumSort(state.itemSort === "newest" ? "oldest" : "newest");
+  return true;
 }
 
 /* 与 Folia 的 PosterWall / LatticePoster 入场波一致：
@@ -19033,6 +19100,54 @@ async function startCurrentMosaicWall() {
   };
   closeMenu({ duration: 0 });
   return launchPhotoWallPlayback(playback);
+}
+
+function photoWallKindForShortcutKey(key) {
+  const index = Number(key) - 1;
+  return Number.isInteger(index) && index >= 0 && index < WALL_KIND_ORDER.length
+    ? WALL_KIND_ORDER[index]
+    : null;
+}
+
+function photoWallShortcutAllowed() {
+  return Boolean(
+    timelineGroupingViewActive() &&
+    state.items.length > 0 &&
+    !state.photoWall &&
+    !state.filmstrip &&
+    !state.albumMapOpen &&
+    !state.copyTarget &&
+    !state.select &&
+    !state.edit &&
+    !state.ratingMode &&
+    !photoEditorOpen &&
+    $("#viewer")?.hidden,
+  );
+}
+
+function launchCurrentCollectionPhotoWall(kind) {
+  if (!photoWallShortcutAllowed()) return false;
+  if (kind === "tile") {
+    if (state.activeId === "library") {
+      setPhotoWall(true);
+    } else {
+      void startCurrentPhotoWallAlbumPlayback();
+    }
+    return true;
+  }
+  if (kind === "mosaic") {
+    void startCurrentMosaicWall();
+    return true;
+  }
+  if (kind === "masonry") {
+    void startCurrentMasonryWall();
+    return true;
+  }
+  if (kind === "filmroll") {
+    void startCurrentFilmrollWall();
+    return true;
+  }
+  return false;
 }
 
 /* 普通照片网格的上 / 下拖动。与照片墙共用 Folia 的松手惯性参数，
@@ -21369,6 +21484,20 @@ $("#sidebarList").addEventListener("click", (e) => {
     return void performNavigation();
   }
 });
+
+function collapseLibraryPickerFromOutsideClick(event) {
+  if (!state.libraryPickerOpen) return;
+  if (!(event.target instanceof Element)) return;
+  if (
+    event.target.closest('.nav-item[data-id="library"], .nav-library-picker')
+  ) {
+    return;
+  }
+  /* 捕获阶段先启动与箭头相同的收起动画，再让原点击继续；
+     若等点击处理结束后再收，后续重绘可能直接替换掉动画节点。 */
+  void toggleLibraryPicker();
+}
+document.addEventListener("click", collapseLibraryPickerFromOutsideClick, true);
 
 /* 图库管理入口已经移入展开列表；右键路径仍打开移除确认。 */
 $("#sidebarList").addEventListener("contextmenu", (event) => {
@@ -28539,6 +28668,7 @@ function snapshotSettingsDraft() {
     showViewerFrame,
     viewerFitEnabled,
     showViewerStepButtons,
+    showViewerCounter,
     mutePreviewVideo,
     mutePreviewLivePhoto,
     autoPlayLivePhotoEnabled,
@@ -28613,6 +28743,14 @@ function applySettingsDraft() {
       SHOW_VIEWER_STEP_BUTTONS_KEY,
       String(showViewerStepButtons),
     );
+  } catch {}
+  showViewerCounter = draft.showViewerCounter === true;
+  document.documentElement.classList.toggle(
+    "hide-viewer-counter",
+    !showViewerCounter,
+  );
+  try {
+    localStorage.setItem(SHOW_VIEWER_COUNTER_KEY, String(showViewerCounter));
   } catch {}
   mutePreviewVideo = draft.mutePreviewVideo === true;
   mutePreviewLivePhoto = draft.mutePreviewLivePhoto === true;
@@ -33960,8 +34098,8 @@ async function removeRoot(rootId, { confirmRemoval = true } = {}) {
   if (!root) return false;
   if (confirmRemoval) {
     const confirmed = await askConfirm($("#sidebarOptionsBtn"), {
-      title: `从 Fotora 中移除“${root.name || root.path}”？`,
-      message: `文件夹：${root.path}`,
+      title: `移除图库“${root.name || root.path}”？`,
+      message: root.path,
       note: "此操作不可撤销",
       actionText: "移除",
       centered: true,
@@ -43932,6 +44070,7 @@ const CORNER_MATERIAL_ENTER_REACH_PX = 4;
 const CORNER_MATERIAL_EXIT_REACH_PX = 28;
 const CORNER_MATERIAL_EXIT_DELAY_MS = 110;
 const CORNER_MATERIAL_PADDING_PX = 42;
+const CORNER_MATERIAL_TIME_PADDING_PX = 40;
 const cornerMaterialClasses = Object.freeze({
   toolbarLeft: "toolbar-left-material-near",
   toolbarRight: "toolbar-right-material-near",
@@ -43970,6 +44109,13 @@ function pointerWithinCornerMaterialReach(
     x <= rect.right + reach &&
     y >= rect.top - reach &&
     y <= rect.bottom + reach
+  );
+}
+
+function pointerWithinSidebarHoverSurface(x, y) {
+  if (!hoverExpandSidebar || !sidebarRailCollapsed) return false;
+  return [$("#sidebar"), $("#sidebarHoverEdge")].some((surface) =>
+    pointerWithinCornerMaterialReach(x, y, surface?.getBoundingClientRect(), 0),
   );
 }
 
@@ -44046,13 +44192,17 @@ function cornerMaterialLayoutAnchor(root, selector, originRect) {
   );
 }
 
-function expandCornerMaterialZone(anchor, bounds) {
+function expandCornerMaterialZone(
+  anchor,
+  bounds,
+  padding = CORNER_MATERIAL_PADDING_PX,
+) {
   if (!anchor || !bounds) return null;
   return cornerMaterialRect(
-    Math.max(bounds.left, anchor.left - CORNER_MATERIAL_PADDING_PX),
-    Math.max(bounds.top, anchor.top - CORNER_MATERIAL_PADDING_PX),
-    Math.min(bounds.right, anchor.right + CORNER_MATERIAL_PADDING_PX),
-    Math.min(bounds.bottom, anchor.bottom + CORNER_MATERIAL_PADDING_PX),
+    Math.max(bounds.left, anchor.left - padding),
+    Math.max(bounds.top, anchor.top - padding),
+    Math.min(bounds.right, anchor.right + padding),
+    Math.min(bounds.bottom, anchor.bottom + padding),
   );
 }
 
@@ -44201,13 +44351,19 @@ function cornerMaterialHitZones() {
           sidebarRailRect.bottom,
         )
       : null;
+  const leftZoneRect = leftZone?.getBoundingClientRect();
   const toolbarLeftAnchor = cornerMaterialUnion(
     cornerMaterialLayoutAnchor(
       leftZone,
       ":scope > :not([hidden])",
-      leftZone?.getBoundingClientRect(),
+      leftZoneRect,
     ),
     sidebarRailAnchor,
+  );
+  const timeModesAnchor = cornerMaterialLayoutAnchor(
+    leftZone,
+    "#libraryTimelineModes",
+    leftZoneRect,
   );
   const toolbarRightAnchor = cornerMaterialLayoutAnchor(
     rightZone,
@@ -44231,6 +44387,14 @@ function cornerMaterialHitZones() {
       toolbarBounds,
       "left",
     ),
+    /* 时间按钮单独用自身外轮廓作为锚点，保持四边都是 40px。 */
+    toolbarTime: timeModesAnchor
+      ? expandCornerMaterialZone(
+          timeModesAnchor,
+          toolbarBounds,
+          CORNER_MATERIAL_TIME_PADDING_PX,
+        )
+      : null,
     toolbarRight: extendCornerMaterialZoneToEdge(
       expandCornerMaterialZone(toolbarRightAnchor, toolbarBounds),
       toolbarBounds,
@@ -44289,10 +44453,16 @@ function applyCornerMaterialState() {
   const hasPointer =
     Number.isFinite(cornerMaterialPointerX) &&
     Number.isFinite(cornerMaterialPointerY);
+  const pointerOverSidebar = pointerWithinSidebarHoverSurface(
+    cornerMaterialPointerX,
+    cornerMaterialPointerY,
+  );
   const zones = cornerMaterialHitZones();
-  const toolbarLeftReach = cornerMaterialState.toolbarLeft
-    ? CORNER_MATERIAL_EXIT_REACH_PX
-    : CORNER_MATERIAL_ENTER_REACH_PX;
+  const toolbarLeftReach = zones?.toolbarTime
+    ? 0
+    : cornerMaterialState.toolbarLeft
+      ? CORNER_MATERIAL_EXIT_REACH_PX
+      : CORNER_MATERIAL_ENTER_REACH_PX;
   const toolbarRightReach = cornerMaterialState.toolbarRight
     ? CORNER_MATERIAL_EXIT_REACH_PX
     : CORNER_MATERIAL_ENTER_REACH_PX;
@@ -44305,10 +44475,11 @@ function applyCornerMaterialState() {
   const nextState = {
     toolbarLeft:
       hasPointer &&
+      !pointerOverSidebar &&
       pointerWithinCornerMaterialReach(
         cornerMaterialPointerX,
         cornerMaterialPointerY,
-        zones?.toolbarLeft,
+        zones?.toolbarTime || zones?.toolbarLeft,
         toolbarLeftReach,
       ),
     toolbarRight:
@@ -45096,6 +45267,20 @@ document.addEventListener("keydown", (e) => {
   if (key === "r" || key === "R") {
     e.preventDefault();
     cyclePhotoStyle({ animate: false });
+    return;
+  }
+
+  if ((key === "t" || key === "T") && !e.repeat) {
+    e.preventDefault();
+    cycleAlbumTimeSortShortcut();
+    return;
+  }
+
+  const photoWallKind = photoWallKindForShortcutKey(key);
+  if (!e.repeat && !e.shiftKey && photoWallKind) {
+    if (launchCurrentCollectionPhotoWall(photoWallKind)) {
+      e.preventDefault();
+    }
     return;
   }
 });

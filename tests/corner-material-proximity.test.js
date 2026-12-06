@@ -55,6 +55,7 @@ test("顶栏和选择底栏分别维护左右角的材质状态", () => {
   assert.match(app, /const CORNER_MATERIAL_EXIT_REACH_PX = 28;/);
   assert.match(app, /const CORNER_MATERIAL_EXIT_DELAY_MS = 110;/);
   assert.match(app, /const CORNER_MATERIAL_PADDING_PX = 42;/);
+  assert.match(app, /const CORNER_MATERIAL_TIME_PADDING_PX = 40;/);
   assert.match(
     app,
     /cornerMaterialState\.toolbarLeft\s*\?\s*CORNER_MATERIAL_EXIT_REACH_PX\s*:\s*CORNER_MATERIAL_ENTER_REACH_PX/,
@@ -70,6 +71,37 @@ test("顶栏和选择底栏分别维护左右角的材质状态", () => {
   assert.match(
     app,
     /selectionLeft:\s*selectionVisible &&\s*\(pickerPinsSelectionLeft \|\|\s*\(hasPointer &&\s*pointerWithinCornerMaterialReach\(/,
+  );
+});
+
+test("悬停展开相簿栏时，左侧时间按钮不对相簿栏区域响应", () => {
+  const surface = functionSource(
+    "pointerWithinSidebarHoverSurface",
+    "cornerMaterialRect",
+  );
+  assert.match(
+    surface,
+    /hoverExpandSidebar\s*\|\|\s*!sidebarRailCollapsed/,
+  );
+  assert.match(surface, /\$\(\"#sidebar\"\)/);
+  assert.match(surface, /\$\(\"#sidebarHoverEdge\"\)/);
+  assert.match(surface, /getBoundingClientRect\(\)/);
+
+  const apply = functionSource(
+    "applyCornerMaterialState",
+    "scheduleCornerMaterialSync",
+  );
+  assert.match(
+    apply,
+    /const pointerOverSidebar = pointerWithinSidebarHoverSurface\(\s*cornerMaterialPointerX,\s*cornerMaterialPointerY,?\s*\)/,
+  );
+  assert.match(
+    apply,
+    /const toolbarLeftReach = zones\?\.toolbarTime\s*\?\s*0\s*:/,
+  );
+  assert.match(
+    apply,
+    /toolbarLeft:\s*hasPointer &&\s*!pointerOverSidebar &&\s*pointerWithinCornerMaterialReach\([\s\S]*?zones\?\.toolbarTime \|\| zones\?\.toolbarLeft,\s*toolbarLeftReach,/,
   );
 });
 
@@ -141,10 +173,14 @@ test("热区围绕按钮四周使用相同留距，并在离开后再延迟恢�
     "expandCornerMaterialZone",
     "cornerMaterialHitZones",
   );
-  assert.match(expand, /anchor\.left - CORNER_MATERIAL_PADDING_PX/);
-  assert.match(expand, /anchor\.top - CORNER_MATERIAL_PADDING_PX/);
-  assert.match(expand, /anchor\.right \+ CORNER_MATERIAL_PADDING_PX/);
-  assert.match(expand, /anchor\.bottom \+ CORNER_MATERIAL_PADDING_PX/);
+  assert.match(
+    expand,
+    /padding = CORNER_MATERIAL_PADDING_PX/,
+  );
+  assert.match(expand, /anchor\.left - padding/);
+  assert.match(expand, /anchor\.top - padding/);
+  assert.match(expand, /anchor\.right \+ padding/);
+  assert.match(expand, /anchor\.bottom \+ padding/);
 
   const zones = functionSource(
     "cornerMaterialHitZones",
@@ -163,6 +199,10 @@ test("热区围绕按钮四周使用相同留距，并在离开后再延迟恢�
   assert.match(
     zones,
     /toolbarLeftAnchor = cornerMaterialUnion\([\s\S]*?sidebarRailAnchor/,
+  );
+  assert.match(
+    zones,
+    /toolbarTime: timeModesAnchor\s*\?\s*expandCornerMaterialZone\(\s*timeModesAnchor,\s*toolbarBounds,\s*CORNER_MATERIAL_TIME_PADDING_PX,\s*\)/,
   );
   assert.match(
     zones,

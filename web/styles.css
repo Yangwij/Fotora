@@ -1120,9 +1120,9 @@ html.no-root-directory.transparent-titlebar .content {
     var(--sidebar-toggle-w) - var(--toolbar-visible-inset) + 8px
   );
 }
-/* 悬停展开模式下，按钮未显示时不再占着顶栏左侧；
-   照片墙 / 图库的时间按钮因此可以直接靠回左侧边距。 */
-html.sidebar-hover-expand:not(.sidebar-hover-peek-open)
+/* 悬停展开模式下，切换按钮属于相簿栏浮层，不再占用顶栏左侧；
+    照片墙 / 图库的时间按钮在展开和收回过程中都保持原位。 */
+html.sidebar-hover-expand
   .sidebar.is-rail-collapsed
   + .main
   #toolbarLeftZone {
@@ -5390,6 +5390,9 @@ html[data-color-mode="dark"] .viewer.is-map-photo-viewer {
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--viewer-ink) 82%, transparent);
 }
+.hide-viewer-counter .viewer-counter {
+  display: none;
+}
 .viewer:not(.has-multi) .viewer-counter {
   visibility: hidden;
 }
@@ -8258,7 +8261,9 @@ html.blur-titlebar .picker-sheet {
 }
 .library-picker-album-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, var(--album-card-size));
+  /* 选择弹窗比主图库窄：卡片跟着可用宽度排列，避免固定 213px
+     时只能放三列、右侧留下一条装不下第四列的空白。 */
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   justify-content: start;
   gap: 34px 26px;
   align-items: start;

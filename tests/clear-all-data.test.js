@@ -108,7 +108,7 @@ test("清除入口复用移出图库那张确认面板", () => {
   const settingsCss = read("web/settings-dialog.css");
   const styles = read("web/styles.css");
   const removeCall = app.slice(
-    app.indexOf("title: `从 Fotora 中移除"),
+    app.indexOf("title: `移除图库"),
     app.indexOf("const removedActive ="),
   );
 
@@ -118,6 +118,8 @@ test("清除入口复用移出图库那张确认面板", () => {
     /askConfirm\(button, \{\s*title: CLEAR_DATA_CONFIRM_TITLE,\s*message: CLEAR_DATA_CONFIRM_MESSAGE,\s*note,\s*actionText: CLEAR_DATA_CONFIRM_ACTION,\s*centered: true,\s*wide: true,\s*\}\);/,
   );
   assert.match(removeCall, /centered: true,/);
+  assert.match(removeCall, /message: root\.path,/);
+  assert.doesNotMatch(removeCall, /message: `文件夹：/);
   assert.match(dialog, /if \(!\(await confirmed\)\) return;/);
   assert.match(dialog, /await window\.albumWindow\.clearAllData\(\)/);
 

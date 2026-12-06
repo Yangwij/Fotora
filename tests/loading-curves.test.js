@@ -471,7 +471,7 @@ test("悬停展开相簿栏在照片墙资料库根页仍然有效", () => {
   assert.doesNotMatch(modeBlock, /photoWallLibraryRailIsLocked/);
   assert.match(
     css,
-    /html\.sidebar-hover-expand:not\(\.sidebar-hover-peek-open\)\s*\.sidebar\.is-rail-collapsed\s*\+\s*\.main\s*#toolbarLeftZone\s*\{\s*padding-left:\s*0;/,
+    /html\.sidebar-hover-expand\s*\.sidebar\.is-rail-collapsed\s*\+\s*\.main\s*#toolbarLeftZone\s*\{\s*padding-left:\s*0;/,
   );
   assert.match(
     css,

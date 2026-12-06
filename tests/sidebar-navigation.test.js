@@ -114,6 +114,50 @@ test("图库目录展开时点击 Library 主行也会收起目录", () => {
   );
 });
 
+test("图库目录展开后点击外部会自动收起", () => {
+  const app = read("web/app.js");
+  const collapse = app.slice(
+    app.indexOf("function collapseLibraryPickerFromOutsideClick("),
+    app.indexOf(
+      'document.addEventListener("click", collapseLibraryPickerFromOutsideClick)',
+    ),
+  );
+
+  assert.match(collapse, /if \(!state\.libraryPickerOpen\) return;/);
+  assert.match(
+    collapse,
+    /\.nav-item\[data-id="library"\], \.nav-library-picker/,
+  );
+  assert.match(collapse, /void toggleLibraryPicker\(\)/);
+  assert.match(
+    app,
+    /document\.addEventListener\("click", collapseLibraryPickerFromOutsideClick, true\)/,
+  );
+});
+
+test("图库目录动画期间延迟侧栏重绘，避免时间按钮和相簿点击打断收起", () => {
+  const app = read("web/app.js");
+  const render = app.slice(
+    app.indexOf("function renderSidebar()"),
+    app.indexOf("const existingFavorites"),
+  );
+  const toggle = app.slice(
+    app.indexOf("function toggleLibraryPicker()"),
+    app.indexOf("function albumSectionsHTML()"),
+  );
+
+  assert.match(
+    render,
+    /if \(libraryPickerGroupEl\(\) && libraryPickerMotion\) \{\s*libraryPickerDirty = true;\s*return;/,
+  );
+  assert.match(toggle, /libraryPickerMotion = "opening"/);
+  assert.match(toggle, /libraryPickerMotion = "closing"/);
+  assert.match(
+    toggle,
+    /libraryPickerMotion = null;[\s\S]*?if \(libraryPickerDirty\) \{\s*libraryPickerDirty = false;\s*renderSidebar\(\);/,
+  );
+});
+
 test("图库根目录选择和图库导入使用同一棵树的可聚焦项", () => {
   const app = read("web/app.js");
 

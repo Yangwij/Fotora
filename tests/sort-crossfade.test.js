@@ -27,6 +27,10 @@ test("项目排序使用与相簿切换相同的照片交叉淡入", () => {
     update,
     /playContentCrossfade\(contentCrossfade, \{ fallbackDelayMs: 0 \}\);[\s\S]*?render\(\{ holdReveal: crossfade \}\);[\s\S]*?if \(crossfade\) revealRightContent\(\);/,
   );
+  assert.match(
+    update,
+    /photoGridLastWidth = -1;\s*schedulePhotoGridLayout\(\);/,
+  );
   assert.match(sort, /updateAlbumItems\([\s\S]*?\{ crossfade: true \},?\s*\);/);
   assert.doesNotMatch(sort, /blurReveal/);
 });
